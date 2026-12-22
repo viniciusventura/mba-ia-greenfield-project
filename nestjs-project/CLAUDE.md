@@ -84,7 +84,7 @@ curl http://localhost:3000
 
 ### Test execution
 
-Integration and e2e suites share a single test database. They **must** be run with `--runInBand`:
+Integration and e2e suites share a single test database, so they **must** run serially. Both Jest configs set `maxWorkers: 1`, which makes this the default; `--runInBand` is equivalent:
 
 ```bash
 docker compose exec nestjs-api npm test -- --runInBand
