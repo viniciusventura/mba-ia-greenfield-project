@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { ConfigType } from '@nestjs/config';
-import { DataSource, type EntityManager } from 'typeorm';
+import { InjectRepository } from '@nestjs/typeorm';
+import { DataSource, type EntityManager, Repository } from 'typeorm';
 import { Channel } from '../channels/entities/channel.entity';
 import {
   InvalidPartNumberException,
@@ -33,6 +34,8 @@ export class VideosService {
   private readonly logger = new Logger(VideosService.name);
 
   constructor(
+    @InjectRepository(Video)
+    private readonly videoRepository: Repository<Video>,
     private readonly dataSource: DataSource,
     private readonly storageService: StorageService,
     private readonly videoQueueService: VideoQueueService,
@@ -247,12 +250,10 @@ export class VideosService {
 
   /** Returns false when the video is no longer a draft. */
   private async markAsProcessing(video: OpenUpload): Promise<boolean> {
-    const { affected } = await this.dataSource
-      .getRepository(Video)
-      .update(
-        { id: video.id, status: VideoStatus.DRAFT },
-        { status: VideoStatus.PROCESSING, upload_id: null },
-      );
+    const { affected } = await this.videoRepository.update(
+      { id: video.id, status: VideoStatus.DRAFT },
+      { status: VideoStatus.PROCESSING, upload_id: null },
+    );
     return affected === 1;
   }
 
@@ -261,12 +262,10 @@ export class VideosService {
     try {
       await this.videoQueueService.publish(video.id);
     } catch (error) {
-      await this.dataSource
-        .getRepository(Video)
-        .update(
-          { id: video.id, status: VideoStatus.PROCESSING },
-          { status: VideoStatus.DRAFT, upload_id: video.upload_id },
-        );
+      await this.videoRepository.update(
+        { id: video.id, status: VideoStatus.PROCESSING },
+        { status: VideoStatus.DRAFT, upload_id: video.upload_id },
+      );
       throw error;
     }
   }
@@ -301,8 +300,7 @@ export class VideosService {
     if (!isPublicName(publicName)) {
       throw new VideoNotFoundException();
     }
-    const video = await this.dataSource
-      .getRepository(Video)
+    const video = await this.videoRepository
       .createQueryBuilder('video')
       .addSelect('video.upload_id')
       .innerJoin('video.channel', 'channel')

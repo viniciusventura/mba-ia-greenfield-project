@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { getRepositoryToken } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import {
   InvalidPartNumberException,
@@ -17,7 +18,7 @@ import videosConfig from '../config/videos.config';
 import { VideoQueueService } from '../queue/video-queue.service';
 import { StorageService } from '../storage/storage.service';
 import type { StartUploadDto } from './dto/start-upload.dto';
-import { type Video, VideoStatus } from './entities/video.entity';
+import { Video, VideoStatus } from './entities/video.entity';
 import { VideosService } from './videos.service';
 
 const PUBLIC_NAME = 'PyuMHnpNTpucVQ0fanuMnQ';
@@ -70,12 +71,12 @@ describe('VideosService', () => {
     const module = await Test.createTestingModule({
       providers: [
         VideosService,
+        { provide: getRepositoryToken(Video), useValue: videoRepository },
         {
           provide: DataSource,
           useValue: {
             transaction: (work: (m: typeof manager) => unknown) =>
               work(manager),
-            getRepository: () => videoRepository,
           },
         },
         { provide: StorageService, useValue: storage },
