@@ -17,6 +17,29 @@ services:
       redis:
         condition: service_healthy
 
+  # Processes the videos. The code is inside the image: after changing it, run
+  # "docker compose up -d --build worker".
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    init: true
+    restart: unless-stopped
+    # Time to finish the current video. One cut short is processed again later.
+    stop_grace_period: 1m
+    env_file:
+      - .env.example
+      # Optional, and wins over the example.
+      - path: .env
+        required: false
+    depends_on:
+      db:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
   db:
     image: postgres:17
     ports:

@@ -27,6 +27,9 @@ const PIECE = 16 * 1024;
 const H264 = ['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p'];
 const VP8 = ['-c:v', 'libvpx', '-deadline', 'realtime', '-cpu-used', '8'];
 
+// Creating and reading videos takes longer on a busy machine.
+jest.setTimeout(30000);
+
 describe('MediaService (integration)', () => {
   let module: TestingModule;
   let service: MediaService;
@@ -47,7 +50,7 @@ describe('MediaService (integration)', () => {
     storage = module.get(StorageService);
     folder = await mkdtemp(join(tmpdir(), 'media-'));
     await generate('normal.mp4', [...picture(4), ...sound(4), ...H264]);
-  }, 30000);
+  });
 
   afterAll(async () => {
     await Promise.all(keys.map((key) => storage.deleteObject(key)));
@@ -277,5 +280,5 @@ describe('MediaService (integration)', () => {
     await once(server, 'close');
     expect(sent).toBeGreaterThan(0);
     expect(sent).toBeLessThan(content.length / 2);
-  }, 30000);
+  });
 });

@@ -35,6 +35,9 @@ const run = promisify(execFile);
 const ALL_ENTITIES = [User, Channel, Video, RefreshToken, VerificationToken];
 const UNREACHABLE = 'http://127.0.0.1:1/video';
 
+// Creating and reading videos takes longer on a busy machine.
+jest.setTimeout(30000);
+
 describe('VideoProcessor (integration)', () => {
   let module: TestingModule;
   let storage: StorageService;
@@ -79,7 +82,7 @@ describe('VideoProcessor (integration)', () => {
     });
     dataSource = module.get(DataSource);
     videos = dataSource.getRepository(Video);
-  }, 30000);
+  });
 
   afterAll(async () => {
     await module.close();

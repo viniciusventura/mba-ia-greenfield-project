@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 10/16 completed
+**SIs:** 11/16 completed
 
 ### SI-03.1 — Preparar storage, fila e configuração
 - **Status:** completed
@@ -98,9 +98,17 @@
   - Acrescentado `video.processor.spec.ts` (unit), que não estava no plano, para as ramificações do evento de falha.
 
 ### SI-03.11 — Rodar o worker em container próprio
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 339/339 passing (unit e integração), 114/114 e2e; 2 testes novos em `src/worker.module.integration-spec.ts`
+- **Observations:**
+  - O teste do `WorkerModule` é de integração, e não unit como no plano: o risco está nas ligações reais (as entidades do vídeo levam ao canal e ao usuário, que a API registra em outros módulos).
+  - A conexão do banco saiu do `AppModule` para o `DatabaseModule`, usado pela API e pelo worker.
+  - O `worker` lê o `.env.example` e depois o `.env`, se existir; assim sobe em um clone novo sem preparo.
+  - O código fica dentro da imagem: depois de alterá-lo, `docker compose up -d --build worker` (README, SI-03.16).
+  - O encerramento padrão do Nest com o BullMQ já espera o vídeo atual e só depois fecha o banco; não foi preciso código para isso, e um teste garante. O Compose dá até 1 minuto.
+  - Conferido com os containers: envio de 93 MB até `ready`; worker parado (a API responde, e o vídeo fica pronto ao religar); reinício normal sem tarefa interrompida; worker morto com `kill` no meio, com o vídeo em `ready` cerca de 1 minuto depois, quando a trava da tarefa vence.
+  - Sem as tabelas, a tarefa falha e o worker continua de pé; depois das migrations, processa sem reiniciar.
+  - Os testes que geram vídeo passaram a ter 30 s de limite: um deles estourou os 5 s padrão com a máquina sobrecarregada.
 
 ### SI-03.12 — Expurgar envios abandonados
 - **Status:** pending
