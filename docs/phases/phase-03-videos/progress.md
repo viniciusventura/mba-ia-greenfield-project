@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 5/16 completed
+**SIs:** 6/16 completed
 
 ### SI-03.1 — Preparar storage, fila e configuração
 - **Status:** completed
@@ -45,9 +45,11 @@
   - Conferido na aplicação em execução, do cadastro ao início do envio, com o Swagger ligado.
 
 ### SI-03.6 — Enviar, retomar e cancelar
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 227/227 passing (unit e integração), 89/89 e2e; 15 testes novos em videos.service.spec.ts e 21 em test/videos-upload.e2e-spec.ts
+- **Observations:**
+  - Ao cancelar um envio que o storage já não reconhece, o arquivo final também é removido: uma conclusão interrompida pode ter juntado as partes sem atualizar o banco.
+  - Conferido fora do Docker, com um arquivo de 150 MiB: envio da parte 1, consulta, envio só das que faltavam e cancelamento. O MinIO também aceita o envio a partir do navegador (CORS).
 
 ### SI-03.7 — Concluir o envio
 - **Status:** pending

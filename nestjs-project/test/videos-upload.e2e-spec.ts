@@ -12,7 +12,7 @@ import { StorageService } from '../src/storage/storage.service';
 import { cleanAllTables } from '../src/test/create-test-data-source';
 import { abortOpenUploads } from '../src/test/open-uploads';
 import { UsersService } from '../src/users/users.service';
-import { Video } from '../src/videos/entities/video.entity';
+import { Video, VideoStatus } from '../src/videos/entities/video.entity';
 
 const MIB = 1024 * 1024;
 const TEN_GIB = 10 * 1024 * MIB;
@@ -158,6 +158,173 @@ describe('Video upload (e2e)', () => {
         message: 'Upload limit reached, please wait',
       });
       expect(await dataSource.getRepository(Video).count()).toBe(3);
+    });
+  });
+
+  describe('with an upload in progress', () => {
+    // Two parts, by the declared size; the content actually sent can be small.
+    const FILE_SIZE = 64 * MIB + 1000;
+    let publicName: string;
+
+    beforeEach(async () => {
+      const res = await startUpload({ file_size: FILE_SIZE }).expect(201);
+      publicName = (res.body as { public_name: string }).public_name;
+    });
+
+    function call(
+      method: 'get' | 'post' | 'delete',
+      path: string,
+      accessToken = token,
+    ): request.Test {
+      return request(app.getHttpServer())
+        [method](`/videos/${publicName}/upload${path}`)
+        .set('Authorization', `Bearer ${accessToken}`);
+    }
+
+    async function sendPart(partNumber: number): Promise<void> {
+      const res = await call('post', '/part-urls')
+        .send({ part_numbers: [partNumber] })
+        .expect(200);
+      const [{ url }] = (res.body as { parts: { url: string }[] }).parts;
+      const response = await fetch(url, { method: 'PUT', body: 'content' });
+      expect(response.status).toBe(200);
+    }
+
+    async function setStatus(status: VideoStatus): Promise<void> {
+      await dataSource
+        .getRepository(Video)
+        .update({ public_name: publicName }, { status });
+    }
+
+    describe('POST /videos/:publicName/upload/part-urls', () => {
+      it('should return URLs that accept the parts without a token', async () => {
+        const before = Date.now();
+
+        const res = await call('post', '/part-urls')
+          .send({ part_numbers: [1, 2] })
+          .expect(200);
+
+        const body = res.body as {
+          parts: { part_number: number; url: string }[];
+          expires_at: string;
+        };
+        expect(body.parts.map((part) => part.part_number)).toEqual([1, 2]);
+        const validity = new Date(body.expires_at).getTime() - before;
+        expect(validity).toBeGreaterThanOrEqual(3600 * 1000);
+        expect(validity).toBeLessThan(3610 * 1000);
+        for (const { url } of body.parts) {
+          const sent = await fetch(url, { method: 'PUT', body: 'content' });
+          expect(sent.status).toBe(200);
+        }
+      });
+
+      it('should return 400 for a part above the last one', async () => {
+        const res = await call('post', '/part-urls')
+          .send({ part_numbers: [3] })
+          .expect(400);
+
+        expect(res.body).toMatchObject({ error: 'INVALID_PART_NUMBER' });
+      });
+
+      it.each([
+        ['an empty list', []],
+        ['more than 100 parts', Array.from({ length: 101 }, (_, i) => i + 1)],
+        ['a repeated part', [1, 1]],
+        ['part zero', [0]],
+        ['something that is not a number', ['1']],
+        ['something that is not a list', 1],
+      ])('should return 400 for %s', async (_case, partNumbers) => {
+        const res = await call('post', '/part-urls')
+          .send({ part_numbers: partNumbers })
+          .expect(400);
+
+        expect(res.body).toMatchObject({ error: 'VALIDATION_ERROR' });
+      });
+    });
+
+    describe('GET /videos/:publicName/upload', () => {
+      it('should list only the parts already received', async () => {
+        await sendPart(1);
+
+        const res = await call('get', '').expect(200);
+
+        expect(res.body).toEqual({
+          part_size: 64 * MIB,
+          part_count: 2,
+          uploaded_parts: [1],
+        });
+      });
+
+      it('should return 410 when the storage has dropped the upload', async () => {
+        await abortOpenUploads(dataSource, storage);
+
+        const res = await call('get', '').expect(410);
+
+        expect(res.body).toMatchObject({ error: 'UPLOAD_EXPIRED' });
+      });
+    });
+
+    describe('DELETE /videos/:publicName/upload', () => {
+      it('should discard the upload and free the slot', async () => {
+        await sendPart(1);
+        await startUpload().expect(201);
+        await startUpload().expect(201);
+        await startUpload().expect(409);
+        const { storage_key, upload_id } = await dataSource
+          .getRepository(Video)
+          .findOneOrFail({
+            select: { id: true, storage_key: true, upload_id: true },
+            where: { public_name: publicName },
+          });
+
+        await call('delete', '').expect(204);
+
+        await call('get', '').expect(404);
+        await expect(
+          storage.listParts(storage_key, upload_id!),
+        ).rejects.toMatchObject({ errorCode: 'UPLOAD_EXPIRED' });
+        await startUpload().expect(201);
+      });
+
+      it('should remove the draft when the storage has dropped the upload', async () => {
+        await abortOpenUploads(dataSource, storage);
+
+        await call('delete', '').expect(204);
+
+        expect(await dataSource.getRepository(Video).count()).toBe(0);
+      });
+    });
+
+    describe.each([
+      ['post', '/part-urls'],
+      ['get', ''],
+      ['delete', ''],
+    ] as const)('%s /upload%s', (method, path) => {
+      const body = { part_numbers: [1] };
+
+      it('should return 404 for the video of someone else', async () => {
+        const otherToken = await createAccessToken('joao@example.com');
+
+        const res = await call(method, path, otherToken).send(body).expect(404);
+
+        expect(res.body).toMatchObject({ error: 'VIDEO_NOT_FOUND' });
+        expect(await dataSource.getRepository(Video).count()).toBe(1);
+      });
+
+      it('should return 409 once the upload is completed', async () => {
+        await setStatus(VideoStatus.PROCESSING);
+
+        const res = await call(method, path).send(body).expect(409);
+
+        expect(res.body).toMatchObject({ error: 'UPLOAD_NOT_OPEN' });
+        await setStatus(VideoStatus.DRAFT); // lets the cleanup find it
+      });
+
+      it('should return 401 without a token', async () => {
+        await request(app.getHttpServer())
+          [method](`/videos/${publicName}/upload${path}`)
+          .expect(401);
+      });
     });
   });
 

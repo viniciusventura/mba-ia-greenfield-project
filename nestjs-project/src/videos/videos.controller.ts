@@ -1,4 +1,13 @@
-import { Body, Controller, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -11,8 +20,11 @@ import type { JwtPayload } from '../auth/auth.types';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { ApiErrorEnvelope } from '../common/openapi/api-error-envelope.dto';
 import videosConfig from '../config/videos.config';
+import { SignPartsResponseDto } from './dto/sign-parts-response.dto';
+import { SignPartsDto } from './dto/sign-parts.dto';
 import { StartUploadResponseDto } from './dto/start-upload-response.dto';
 import { StartUploadDto } from './dto/start-upload.dto';
+import { UploadProgressResponseDto } from './dto/upload-progress-response.dto';
 import { VideosService } from './videos.service';
 
 @ApiTags('videos')
@@ -64,5 +76,112 @@ export class VideosController {
     @Body() dto: StartUploadDto,
   ): Promise<StartUploadResponseDto> {
     return this.videosService.startUpload(user.sub, dto);
+  }
+
+  @Post(':publicName/upload/part-urls')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Get the URLs to send the parts',
+    description:
+      'Signs one URL per requested part. Call it again to renew expired URLs.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Signed URLs',
+    type: SignPartsResponseDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Validation failed, or a part number is out of range',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'The video does not exist or belongs to someone else',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'The upload has already been completed',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  async signParts(
+    @CurrentUser() user: JwtPayload,
+    @Param('publicName') publicName: string,
+    @Body() dto: SignPartsDto,
+  ): Promise<SignPartsResponseDto> {
+    return this.videosService.signParts(user.sub, publicName, dto.part_numbers);
+  }
+
+  @Get(':publicName/upload')
+  @ApiOperation({
+    summary: 'Get the upload progress',
+    description:
+      'Lists the parts already received, so an interrupted upload can send only the others.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Parts already received',
+    type: UploadProgressResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'The video does not exist or belongs to someone else',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'The upload has already been completed',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 410,
+    description: 'The upload has expired',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  async getUploadProgress(
+    @CurrentUser() user: JwtPayload,
+    @Param('publicName') publicName: string,
+  ): Promise<UploadProgressResponseDto> {
+    return this.videosService.getUploadProgress(user.sub, publicName);
+  }
+
+  @Delete(':publicName/upload')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Cancel the upload',
+    description: 'Discards the parts already sent and removes the draft.',
+  })
+  @ApiResponse({ status: 204, description: 'Upload cancelled' })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'The video does not exist or belongs to someone else',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'The upload has already been completed',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  async cancelUpload(
+    @CurrentUser() user: JwtPayload,
+    @Param('publicName') publicName: string,
+  ): Promise<void> {
+    return this.videosService.cancelUpload(user.sub, publicName);
   }
 }

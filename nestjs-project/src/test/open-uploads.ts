@@ -1,4 +1,5 @@
 import { DataSource } from 'typeorm';
+import { UploadExpiredException } from '../common/exceptions/domain.exception';
 import { StorageService } from '../storage/storage.service';
 import { Video, VideoStatus } from '../videos/entities/video.entity';
 
@@ -12,8 +13,15 @@ export async function abortOpenUploads(
     where: { status: VideoStatus.DRAFT },
   });
   await Promise.all(
-    drafts.map((draft) =>
-      storageService.abortUpload(draft.storage_key, draft.upload_id!),
-    ),
+    drafts.map(async (draft) => {
+      try {
+        await storageService.abortUpload(draft.storage_key, draft.upload_id!);
+      } catch (error) {
+        // The test itself may have discarded it.
+        if (!(error instanceof UploadExpiredException)) {
+          throw error;
+        }
+      }
+    }),
   );
 }
