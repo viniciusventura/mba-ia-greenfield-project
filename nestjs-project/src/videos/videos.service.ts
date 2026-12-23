@@ -15,6 +15,7 @@ import {
   UploadSizeMismatchException,
   VideoNotFailedException,
   VideoNotFoundException,
+  VideoNotReadyException,
   VideoNotRetryableException,
   VideoTooLargeException,
 } from '../common/exceptions/domain.exception';
@@ -22,6 +23,7 @@ import videosConfig from '../config/videos.config';
 import { VideoQueueService } from '../queue/video-queue.service';
 import { StorageService, type UploadedPart } from '../storage/storage.service';
 import { DraftRemovalService } from './draft-removal.service';
+import type { PlaybackUrlResponseDto } from './dto/playback-url-response.dto';
 import type { VideoProcessingResponseDto } from './dto/video-processing-response.dto';
 import type { StartUploadResponseDto } from './dto/start-upload-response.dto';
 import type { StartUploadDto } from './dto/start-upload.dto';
@@ -264,8 +266,55 @@ export class VideosService {
     }
     return this.storageService.signPublicReadUrl(
       video.thumbnail_key,
-      this.config.playbackUrlExpirationHours * 60 * 60,
+      this.playbackSeconds,
     );
+  }
+
+  /** URL the player uses; the storage delivers only the stretches it asks for. */
+  async getStreamUrl(
+    userId: string,
+    publicName: string,
+  ): Promise<PlaybackUrlResponseDto> {
+    const video = await this.findReadyVideo(userId, publicName);
+    return this.signPlayback(video);
+  }
+
+  /** URL that saves the file under the name it had when it was sent. */
+  async getDownloadUrl(
+    userId: string,
+    publicName: string,
+  ): Promise<PlaybackUrlResponseDto> {
+    const video = await this.findReadyVideo(userId, publicName);
+    return this.signPlayback(video, video.original_filename);
+  }
+
+  private async signPlayback(
+    video: Video,
+    downloadFilename?: string,
+  ): Promise<PlaybackUrlResponseDto> {
+    const expiresAt = new Date(Date.now() + this.playbackSeconds * 1000);
+    const url = await this.storageService.signPublicReadUrl(
+      video.storage_key,
+      this.playbackSeconds,
+      // The type found in the content; the one stored came from the client.
+      { contentType: video.mime_type, downloadFilename },
+    );
+    return { url, expires_at: expiresAt.toISOString() };
+  }
+
+  private async findReadyVideo(
+    userId: string,
+    publicName: string,
+  ): Promise<Video> {
+    const video = await this.findOwnVideo(userId, publicName);
+    if (video.status !== VideoStatus.READY) {
+      throw new VideoNotReadyException();
+    }
+    return video;
+  }
+
+  private get playbackSeconds(): number {
+    return this.config.playbackUrlExpirationHours * 60 * 60;
   }
 
   /** Another call completed or cancelled the upload meanwhile: looks again. */

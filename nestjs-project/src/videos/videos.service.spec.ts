@@ -13,6 +13,7 @@ import {
   UploadSizeMismatchException,
   VideoNotFailedException,
   VideoNotFoundException,
+  VideoNotReadyException,
   VideoNotRetryableException,
   VideoTooLargeException,
 } from '../common/exceptions/domain.exception';
@@ -305,6 +306,63 @@ describe('VideosService', () => {
       );
 
       expect(storage.deleteObject).not.toHaveBeenCalled();
+    });
+
+    describe('playback', () => {
+      const calls: [string, () => Promise<unknown>, string | undefined][] = [
+        [
+          'getStreamUrl',
+          () => service.getStreamUrl('user-1', PUBLIC_NAME),
+          undefined,
+        ],
+        [
+          'getDownloadUrl',
+          () => service.getDownloadUrl('user-1', PUBLIC_NAME),
+          'férias.mp4',
+        ],
+      ];
+
+      afterEach(() => {
+        jest.useRealTimers();
+      });
+
+      it.each(calls)(
+        '%s should sign for 48 hours, with the real type of the video',
+        async (_name, call, downloadFilename) => {
+          jest.useFakeTimers({ now: new Date('2026-12-23T12:00:00Z') });
+          storage.signPublicReadUrl.mockResolvedValue('http://signed');
+          givenVideo({
+            status: VideoStatus.READY,
+            mime_type: 'video/webm',
+            original_filename: 'férias.mp4',
+          });
+
+          await expect(call()).resolves.toEqual({
+            url: 'http://signed',
+            expires_at: '2026-12-25T12:00:00.000Z',
+          });
+
+          expect(storage.signPublicReadUrl).toHaveBeenCalledWith(
+            'video-1/videos/original',
+            48 * 60 * 60,
+            { contentType: 'video/webm', downloadFilename },
+          );
+        },
+      );
+
+      it.each(
+        calls.flatMap(([name, call]) =>
+          [VideoStatus.DRAFT, VideoStatus.PROCESSING, VideoStatus.FAILED].map(
+            (status) => [name, status, call] as const,
+          ),
+        ),
+      )('%s should fail when the video is %s', async (_name, status, call) => {
+        givenVideo({ status });
+
+        await expect(call()).rejects.toThrow(VideoNotReadyException);
+
+        expect(storage.signPublicReadUrl).not.toHaveBeenCalled();
+      });
     });
 
     describe('getVideo', () => {

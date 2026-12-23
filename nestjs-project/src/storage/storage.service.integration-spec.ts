@@ -204,13 +204,22 @@ describe('StorageService (integration)', () => {
       expect(response.status).toBe(403);
     });
 
+    it('should deliver the given type instead of the stored one', async () => {
+      await service.putObject(key, Buffer.from('video'), 'video/mp4');
+      const url = await service.signPublicReadUrl(key, EXPIRES_IN, {
+        contentType: 'video/webm',
+      });
+
+      const response = await fetch(url);
+
+      expect(response.headers.get('content-type')).toBe('video/webm');
+    });
+
     it('should download with the original filename', async () => {
       await service.putObject(key, Buffer.from('video'), 'video/mp4');
-      const url = await service.signPublicReadUrl(
-        key,
-        EXPIRES_IN,
-        'Férias na praia.mp4',
-      );
+      const url = await service.signPublicReadUrl(key, EXPIRES_IN, {
+        downloadFilename: 'Férias na praia.mp4',
+      });
 
       const response = await fetch(url);
 

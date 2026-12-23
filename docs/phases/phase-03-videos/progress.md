@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 13/16 completed
+**SIs:** 14/16 completed
 
 ### SI-03.1 — Preparar storage, fila e configuração
 - **Status:** completed
@@ -135,9 +135,12 @@
   - Conferido no container: com o MinIO parado durante o processamento, o vídeo falhou após 3 tentativas (cerca de 1 minuto); com ele de volta, a nova tentativa chegou a `ready` sem novo envio.
 
 ### SI-03.14 — Assistir e baixar
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 385/385 passing (unit e integração), 139/139 e2e; 9 testes novos em `src` e 16 em `test/videos-playback.e2e-spec.ts`, com o MinIO real
+- **Observations:**
+  - A URL informa o tipo encontrado no conteúdo (`mime_type`), e não o declarado no envio: um WebM renomeado para `.mp4` é entregue como `video/webm`.
+  - Conferido no Chrome com um MP4 de 10 minutos (224 MB): ao pular para os 8 minutos, tocou em menos de 0,5 s, com só dois trechos carregados (0 a 16 s e 467 a 500 s). O WebM renomeado também tocou.
+  - O arquivo baixado é idêntico ao enviado, com o nome original, acentos incluídos.
 
 ### SI-03.15 — Provar o fluxo completo
 - **Status:** pending

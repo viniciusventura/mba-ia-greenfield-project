@@ -21,6 +21,7 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { ApiErrorEnvelope } from '../common/openapi/api-error-envelope.dto';
 import videosConfig from '../config/videos.config';
 import { VideoProcessingResponseDto } from './dto/video-processing-response.dto';
+import { PlaybackUrlResponseDto } from './dto/playback-url-response.dto';
 import { SignPartsResponseDto } from './dto/sign-parts-response.dto';
 import { SignPartsDto } from './dto/sign-parts.dto';
 import { StartUploadResponseDto } from './dto/start-upload-response.dto';
@@ -111,6 +112,72 @@ export class VideosController {
     @Param('publicName') publicName: string,
   ): Promise<VideoResponseDto> {
     return this.videosService.getVideo(user.sub, publicName);
+  }
+
+  @Get(':publicName/stream-url')
+  @ApiOperation({
+    summary: 'Get the URL to watch the video',
+    description:
+      'Give the URL to the player. The storage delivers only the stretches it asks for.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Signed URL',
+    type: PlaybackUrlResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'The video does not exist or belongs to someone else',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'The video is not ready',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  async getStreamUrl(
+    @CurrentUser() user: JwtPayload,
+    @Param('publicName') publicName: string,
+  ): Promise<PlaybackUrlResponseDto> {
+    return this.videosService.getStreamUrl(user.sub, publicName);
+  }
+
+  @Get(':publicName/download-url')
+  @ApiOperation({
+    summary: 'Get the URL to download the video',
+    description:
+      'The browser saves the original file, under its original name.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Signed URL',
+    type: PlaybackUrlResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'The video does not exist or belongs to someone else',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'The video is not ready',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  async getDownloadUrl(
+    @CurrentUser() user: JwtPayload,
+    @Param('publicName') publicName: string,
+  ): Promise<PlaybackUrlResponseDto> {
+    return this.videosService.getDownloadUrl(user.sub, publicName);
   }
 
   @Post(':publicName/upload/part-urls')

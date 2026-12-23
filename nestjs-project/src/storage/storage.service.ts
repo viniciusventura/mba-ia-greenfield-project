@@ -240,17 +240,24 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
-  /** Read URL for clients. With `downloadFilename`, the browser saves instead of playing. */
+  /**
+   * Read URL for clients. With `downloadFilename`, the browser saves instead of
+   * playing. `contentType` replaces the one given when the file was stored.
+   */
   async signPublicReadUrl(
     key: string,
     expiresInSeconds: number,
-    downloadFilename?: string,
+    {
+      contentType,
+      downloadFilename,
+    }: { contentType?: string; downloadFilename?: string } = {},
   ): Promise<string> {
     return getSignedUrl(
       this.publicClient,
       new GetObjectCommand({
         Bucket: this.bucket,
         Key: key,
+        ResponseContentType: contentType,
         ...(downloadFilename !== undefined && {
           ResponseContentDisposition: attachmentDisposition(downloadFilename),
         }),
