@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 8/16 completed
+**SIs:** 9/16 completed
 
 ### SI-03.1 — Preparar storage, fila e configuração
 - **Status:** completed
@@ -75,9 +75,16 @@
   - Conferido na aplicação em execução: com a tarefa apagada do Redis, a consulta a recria uma só vez; com o Redis desligado, a consulta responde normalmente.
 
 ### SI-03.9 — Extrair metadados e thumbnail com FFmpeg
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 313/313 passing (unit e integração), 114/114 e2e; 39 testes novos em src/media, com vídeos reais lidos do MinIO
+- **Observations:**
+  - O formato é conferido nos primeiros bytes do arquivo, antes do FFmpeg: marca `ftyp` diferente de `qt` para MP4, e `webm` para WebM (um MKV é recusado). O FFmpeg só pode abrir esse formato, e só por HTTP: uma playlist disfarçada de vídeo poderia apontar para arquivos do servidor.
+  - Um MP4 com o índice no início e cortado ao meio parece perfeito: duração e thumbnail saem normalmente. Por isso o fim do arquivo também é conferido. Um WebM cortado não é detectado: sem índice, seria preciso ler o arquivo inteiro.
+  - O WebM gravado por navegador não informa a duração; ela é medida pelo último quadro.
+  - Vídeo de celular em pé: largura e altura são informadas como aparecem na tela.
+  - Antes de culpar o arquivo, o serviço confirma que o storage ainda responde: uma leitura interrompida parece um arquivo corrompido.
+  - Medido com vídeos de 40 MB e de 198 MB: o FFmpeg busca cerca de 40 MB nos dois casos.
+  - `MediaFileError` é problema do arquivo; qualquer outro erro é nosso. A URL assinada nunca aparece nas mensagens de erro.
 
 ### SI-03.10 — Processar o vídeo
 - **Status:** pending
