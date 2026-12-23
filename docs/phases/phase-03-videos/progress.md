@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 1/16 completed
+**SIs:** 2/16 completed
 
 ### SI-03.1 — Preparar storage, fila e configuração
 - **Status:** completed
@@ -11,9 +11,11 @@
   - `migrations.integration-spec.ts` (projeto base) podia falhar com `deadlock detected` (visto em uma rodada): apagava as tabelas ao mesmo tempo, e o log do PostgreSQL mostra os `DROP TABLE` do próprio teste travando uns aos outros. Passou a apagar uma por vez.
 
 ### SI-03.2 — Criar a entidade Video e a migration
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 163/163 passing (unit e integração), 52/52 e2e; 12 testes novos em video.entity.integration-spec.ts, public-name.util.spec.ts e migrations.integration-spec.ts
+- **Observations:**
+  - `VideosModule` criado já neste passo, só com o registro de `Video` (o plano o previa no SI-03.5): sem ele a aplicação não inicia, porque `Channel` passou a apontar para uma entidade não registrada.
+  - O teste de migrations também compara as migrations com as entidades e falha se uma mudança de entidade ficar sem migration.
 
 ### SI-03.3 — Criar o módulo de storage
 - **Status:** pending
