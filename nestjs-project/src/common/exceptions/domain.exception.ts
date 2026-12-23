@@ -48,3 +48,13 @@ export class TokenReuseDetectedException extends DomainException {
     );
   }
 }
+
+export class UploadExpiredException extends DomainException {
+  constructor() {
+    super(
+      'UPLOAD_EXPIRED',
+      410,
+      'Upload has expired because it was inactive for too long. Please start again',
+    );
+  }
+}

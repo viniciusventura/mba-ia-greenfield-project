@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 2/16 completed
+**SIs:** 3/16 completed
 
 ### SI-03.1 — Preparar storage, fila e configuração
 - **Status:** completed
@@ -18,9 +18,13 @@
   - O teste de migrations também compara as migrations com as entidades e falha se uma mudança de entidade ficar sem migration.
 
 ### SI-03.3 — Criar o módulo de storage
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 178/178 passing (unit e integração), 52/52 e2e; 15 testes novos em src/storage, com o MinIO real
+- **Observations:**
+  - A listagem das partes não usa o `paginateListParts` do SDK: ele ignora `IsTruncated`, e o MinIO devolve o marcador `"0"` na última página, o que gera um laço infinito. O laço próprio obedece a `IsTruncated`.
+  - `requestChecksumCalculation: 'WHEN_REQUIRED'` nos dois clientes: por padrão o SDK assina um checksum do corpo, que não é conhecido ao gerar a URL de uma parte.
+  - `StorageModule` já importado no `VideosModule`; ao iniciar, a aplicação cria o bucket.
+  - Conferido fora do Docker: arquivo baixado por `localhost:9000` com a URL assinada; sem a assinatura, `403`.
 
 ### SI-03.4 — Criar o módulo de fila
 - **Status:** pending
