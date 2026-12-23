@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 9/16 completed
+**SIs:** 10/16 completed
 
 ### SI-03.1 — Preparar storage, fila e configuração
 - **Status:** completed
@@ -87,9 +87,15 @@
   - `MediaFileError` é problema do arquivo; qualquer outro erro é nosso. A URL assinada nunca aparece nas mensagens de erro.
 
 ### SI-03.10 — Processar o vídeo
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 337/337 passing (unit e integração), 114/114 e2e; 24 testes novos em src/videos/processing, com MinIO, Redis, banco e FFmpeg reais
+- **Observations:**
+  - O `VideoProcessingModule` liga o consumidor da fila ao ser importado; por isso só o `WorkerModule` (SI-03.11) deve importá-lo.
+  - Falha do arquivo encerra o job com sucesso: o resultado fica no vídeo, e não há o que repetir.
+  - A desistência por falha nossa é gravada no evento `failed` da fila, e não dentro do processamento. Assim cobre também o worker que morre no meio do serviço: na segunda vez a fila encerra o job sem chamar o processamento, mesmo com tentativas sobrando. Conferido matando o worker duas vezes.
+  - Se nem a desistência puder ser gravada (banco fora do ar), o vídeo continua em `processing` sem job, e a próxima consulta recria a tarefa (SI-03.8).
+  - Se o vídeo for removido durante o processamento, a thumbnail recém-gravada também é removida.
+  - Acrescentado `video.processor.spec.ts` (unit), que não estava no plano, para as ramificações do evento de falha.
 
 ### SI-03.11 — Rodar o worker em container próprio
 - **Status:** pending
