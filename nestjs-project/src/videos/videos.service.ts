@@ -19,6 +19,7 @@ import {
 import videosConfig from '../config/videos.config';
 import { VideoQueueService } from '../queue/video-queue.service';
 import { StorageService, type UploadedPart } from '../storage/storage.service';
+import { DraftRemovalService } from './draft-removal.service';
 import type { CompleteUploadResponseDto } from './dto/complete-upload-response.dto';
 import type { StartUploadResponseDto } from './dto/start-upload-response.dto';
 import type { StartUploadDto } from './dto/start-upload.dto';
@@ -41,6 +42,7 @@ export class VideosService {
     private readonly dataSource: DataSource,
     private readonly storageService: StorageService,
     private readonly videoQueueService: VideoQueueService,
+    private readonly draftRemovalService: DraftRemovalService,
     @Inject(videosConfig.KEY)
     private readonly config: ConfigType<typeof videosConfig>,
   ) {}
@@ -168,34 +170,8 @@ export class VideosService {
   /** Discards the parts already sent and removes the draft. */
   async cancelUpload(userId: string, publicName: string): Promise<void> {
     const video = await this.findOpenUpload(userId, publicName);
-    const discarded = await this.abortUpload(video);
-
-    await this.dataSource.transaction(async (manager) => {
-      const { affected } = await manager.delete(Video, {
-        id: video.id,
-        status: VideoStatus.DRAFT,
-      });
-      if (!affected) {
-        throw new UploadNotOpenException();
-      }
-      if (!discarded) {
-        // A completion that did not finish may have left the final file. The
-        // row is held meanwhile, so no other completion can start using it.
-        await this.storageService.deleteObject(video.storage_key);
-      }
-    });
-  }
-
-  /** Returns false when the storage no longer knows the upload. */
-  private async abortUpload(video: OpenUpload): Promise<boolean> {
-    try {
-      await this.storageService.abortUpload(video.storage_key, video.upload_id);
-      return true;
-    } catch (error) {
-      if (!(error instanceof UploadExpiredException)) {
-        throw error;
-      }
-      return false;
+    if (!(await this.draftRemovalService.remove(video))) {
+      throw new UploadNotOpenException();
     }
   }
 

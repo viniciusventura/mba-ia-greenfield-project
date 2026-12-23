@@ -7,6 +7,7 @@ import { VerificationToken } from '../auth/entities/verification-token.entity';
 import { CreateUsersAndChannels1775687773260 } from './migrations/1775687773260-CreateUsersAndChannels';
 import { CreateAuthTokens1777579850478 } from './migrations/1777579850478-CreateAuthTokens';
 import { CreateVideos1798038581818 } from './migrations/1798038581818-CreateVideos';
+import { AddFileRemovedAtToVideos1798062505746 } from './migrations/1798062505746-AddFileRemovedAtToVideos';
 import { createTestDataSource } from '../test/create-test-data-source';
 
 const MANAGED_TABLES = [
@@ -35,6 +36,7 @@ describe('Database migrations (integration)', () => {
           CreateUsersAndChannels1775687773260,
           CreateAuthTokens1777579850478,
           CreateVideos1798038581818,
+          AddFileRemovedAtToVideos1798062505746,
         ],
       },
     );
@@ -82,7 +84,7 @@ describe('Database migrations (integration)', () => {
   it('should apply all migrations and create all tables and enums', async () => {
     const ranMigrations = await dataSource.runMigrations();
 
-    expect(ranMigrations).toHaveLength(3);
+    expect(ranMigrations).toHaveLength(4);
     expect(await existingTables()).toEqual([
       'channels',
       'refresh_tokens',
@@ -99,7 +101,8 @@ describe('Database migrations (integration)', () => {
     expect(upQueries.map((q) => q.query)).toEqual([]);
   });
 
-  it('should revert the videos migration and remove its table and enums', async () => {
+  it('should revert the videos migrations and remove their table and enums', async () => {
+    await dataSource.undoLastMigration();
     await dataSource.undoLastMigration();
 
     expect(await existingTables()).toEqual([

@@ -6,8 +6,10 @@ import databaseConfig from './config/database.config';
 import { envValidationSchema } from './config/env.validation';
 import queueConfig from './config/queue.config';
 import storageConfig from './config/storage.config';
+import videosConfig from './config/videos.config';
 import { DatabaseModule } from './database/database.module';
 import { User } from './users/entities/user.entity';
+import { VideoMaintenanceModule } from './videos/maintenance/video-maintenance.module';
 import { VideoProcessingModule } from './videos/processing/video-processing.module';
 
 /** Consumes the queues. It shares the code of the API, but has no routes. */
@@ -15,7 +17,7 @@ import { VideoProcessingModule } from './videos/processing/video-processing.modu
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
-      load: [databaseConfig, queueConfig, storageConfig],
+      load: [databaseConfig, queueConfig, storageConfig, videosConfig],
       validationSchema: envValidationSchema,
       validationOptions: { allowUnknown: true, abortEarly: false },
     }),
@@ -24,6 +26,7 @@ import { VideoProcessingModule } from './videos/processing/video-processing.modu
     // user. In the API, their own modules register them.
     TypeOrmModule.forFeature([Channel, User]),
     VideoProcessingModule,
+    VideoMaintenanceModule,
   ],
 })
 export class WorkerModule {}

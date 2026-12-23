@@ -5,6 +5,7 @@ export const QUEUES = {
 
 export const JOBS = {
   PROCESS_VIDEO: 'process-video',
+  PURGE_ABANDONED_UPLOADS: 'purge-abandoned-uploads',
 } as const;
 
 /** How long a request waits for Redis before giving up. */

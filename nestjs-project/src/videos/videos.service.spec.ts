@@ -19,6 +19,7 @@ import { VideoQueueService } from '../queue/video-queue.service';
 import { StorageService } from '../storage/storage.service';
 import type { StartUploadDto } from './dto/start-upload.dto';
 import { Video, VideoFailureType, VideoStatus } from './entities/video.entity';
+import { DraftRemovalService } from './draft-removal.service';
 import { VideosService } from './videos.service';
 
 const PUBLIC_NAME = 'PyuMHnpNTpucVQ0fanuMnQ';
@@ -72,6 +73,7 @@ describe('VideosService', () => {
     const module = await Test.createTestingModule({
       providers: [
         VideosService,
+        DraftRemovalService,
         { provide: getRepositoryToken(Video), useValue: videoRepository },
         {
           provide: DataSource,

@@ -8,6 +8,7 @@ import { Video, VideoFailureType, VideoStatus } from '../entities/video.entity';
 import {
   PROCESSING_READ_URL_SECONDS,
   SYSTEM_FAILURE_REASON,
+  thumbnailKey,
 } from '../videos.constants';
 
 /**
@@ -60,9 +61,8 @@ export class VideoProcessingService {
     const info = await this.mediaService.inspect(url);
     const thumbnail = await this.mediaService.captureThumbnail(url, info);
 
-    // Always the same key, so processing again replaces the image.
-    const thumbnailKey = `${video.id}/thumbnails/default.jpg`;
-    await this.storageService.putObject(thumbnailKey, thumbnail, 'image/jpeg');
+    const imageKey = thumbnailKey(video.id);
+    await this.storageService.putObject(imageKey, thumbnail, 'image/jpeg');
 
     const { affected } = await this.videoRepository.update(
       { id: video.id, status: VideoStatus.PROCESSING },
@@ -70,13 +70,13 @@ export class VideoProcessingService {
         ...info,
         // The declared type comes from the name of the file, which may be wrong.
         mime_type: `video/${info.metadata.container}`,
-        thumbnail_key: thumbnailKey,
+        thumbnail_key: imageKey,
         status: VideoStatus.READY,
       },
     );
     if (!affected && !(await this.videoRepository.existsBy({ id: video.id }))) {
       // Removed meanwhile, and nobody else would remove the image.
-      await this.storageService.deleteObject(thumbnailKey);
+      await this.storageService.deleteObject(imageKey);
     }
   }
 

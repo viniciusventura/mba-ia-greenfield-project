@@ -97,6 +97,10 @@ export class Video {
   @Column({ type: 'varchar', length: 255, nullable: true })
   failure_reason: string | null;
 
+  // The file of a refused video is removed after a while; the row stays.
+  @Column({ type: 'timestamp', nullable: true })
+  file_removed_at: Date | null;
+
   @CreateDateColumn()
   created_at: Date;
 

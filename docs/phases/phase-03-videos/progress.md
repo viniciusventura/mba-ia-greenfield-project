@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 11/16 completed
+**SIs:** 12/16 completed
 
 ### SI-03.1 — Preparar storage, fila e configuração
 - **Status:** completed
@@ -114,9 +114,16 @@
   - Os testes que geram vídeo passaram a ter 30 s de limite: um deles estourou os 5 s padrão com a máquina sobrecarregada.
 
 ### SI-03.12 — Expurgar envios abandonados
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 369/369 passing (unit e integração), 114/114 e2e; 15 testes novos (unit e integração)
+- **Observations:**
+  - Achado do teste com o MinIO real: cancelar um envio cujas partes já foram juntadas responde sucesso e deixa o arquivo. Isso também afetava o cancelamento (SI-03.6), que confiava na resposta. Agora o arquivo é sempre removido junto com o rascunho.
+  - O cancelamento e o expurgo usam o mesmo `DraftRemovalService`, com a conferência de `draft` ao apagar.
+  - O prazo é comparado no banco, com o relógio que também gravou as datas.
+  - O agendamento usa a hora cheia (`0 * * * *`) e um identificador fixo: reiniciar o worker não duplica nem adia o expurgo, e ele não roda logo ao subir, quando as tabelas podem ainda não existir.
+  - O que falha em uma hora é tentado de novo na seguinte; os lotes avançam pelo `id`, então itens com falha não prendem os demais.
+  - A coluna `file_removed_at` entrou em uma migration nova (`AddFileRemovedAtToVideos`), porque a primeira já foi aplicada.
+  - Conferido no container: com 3 envios abertos, o 4º é recusado; após o expurgo de 2 vencidos, é aceito.
 
 ### SI-03.13 — Tentar de novo sem reenviar
 - **Status:** pending

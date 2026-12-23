@@ -337,6 +337,16 @@ describe('VideosService (integration)', () => {
       }
     });
 
+    it('should leave no file when a completion that did not finish is cancelled', async () => {
+      const { storage_key: key, upload_id: uploadId } = video;
+      const parts = await storage.listParts(key, uploadId!);
+      await storage.completeUpload(key, uploadId!, parts);
+
+      await service.cancelUpload(channel.user_id, video.public_name);
+
+      expect(await storage.getObjectSize(key)).toBeNull();
+    });
+
     it('should keep the draft when it cannot be cancelled in the storage', async () => {
       jest
         .spyOn(storage, 'abortUpload')
