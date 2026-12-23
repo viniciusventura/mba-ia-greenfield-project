@@ -28,7 +28,7 @@ sources_mtime:
 
 Resumo da documentação das bibliotecas decididas nesta fase, obtida pelo Context7. As cinco foram resolvidas juntas com o NestJS 11.1.16 do projeto em 2026-12-23, sem conflito de dependências.
 
-## @nestjs/bullmq
+### @nestjs/bullmq
 
 **Decided in:** `phase-03-videos/TD-01`. Usar a linha 11, que acompanha o NestJS instalado.
 
@@ -51,7 +51,7 @@ export class AudioConsumer extends WorkerHost {
 
 - O worker roda em processo próprio com `NestFactory.createApplicationContext(...)`, sem servidor HTTP, e `app.enableShutdownHooks()` para encerrar sem perder o job (TD-06).
 
-## bullmq
+### bullmq
 
 **Decided in:** `phase-03-videos/TD-01`.
 
@@ -63,14 +63,14 @@ export class AudioConsumer extends WorkerHost {
 - **Trava:** renovada automaticamente enquanto o processo não bloquear o event loop. O FFmpeg roda como processo filho, então não bloqueia.
 - **Tarefa agendada (TD-12):** `queue.upsertJobScheduler(id, { every }, { name })`. Chamar de novo com o mesmo `id` atualiza, sem duplicar.
 
-## ioredis
+### ioredis
 
 **Decided in:** `phase-03-videos/TD-01`. É o cliente Redis usado pelo BullMQ, declarado por ele como dependência a instalar.
 
 - Para o worker, `maxRetriesPerRequest` deve ser `null`. O BullMQ já define isso quando recebe as opções de conexão; não sobrescrever.
 - O Redis deve rodar com `maxmemory-policy noeviction` e com gravação em disco ligada, para não perder jobs em uma reinicialização.
 
-## @aws-sdk/client-s3
+### @aws-sdk/client-s3
 
 **Decided in:** `phase-03-videos/TD-15` e `phase-03-videos/TD-03`.
 
@@ -95,7 +95,7 @@ const client = new S3Client({
 - Partes de 5 MiB a 5 GiB, exceto a última; no máximo 10.000.
 - A API pode obter os `ETag` por `ListPartsCommand` ao concluir, sem depender do cliente. Testado em 2026-12-22.
 
-## @aws-sdk/s3-request-presigner
+### @aws-sdk/s3-request-presigner
 
 **Decided in:** `phase-03-videos/TD-15` e `phase-03-videos/TD-03`.
 
