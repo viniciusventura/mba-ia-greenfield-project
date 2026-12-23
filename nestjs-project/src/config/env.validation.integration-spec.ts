@@ -1,4 +1,6 @@
 import { envValidationSchema } from './env.validation';
+import queueConfig from './queue.config';
+import storageConfig from './storage.config';
 
 const requiredEnv = {
   DB_USERNAME: 'user',
@@ -6,6 +8,8 @@ const requiredEnv = {
   DB_NAME: 'db',
   JWT_SECRET: 'secret',
   JWT_REFRESH_SECRET: 'refresh-secret',
+  STORAGE_ACCESS_KEY: 'access',
+  STORAGE_SECRET_KEY: 'storage-secret',
 };
 
 const validate = (env: Record<string, string>) =>
@@ -36,5 +40,53 @@ describe('envValidationSchema — SWAGGER_ENABLED', () => {
     const value = result.value as Record<string, unknown>;
     expect(result.error).toBeUndefined();
     expect(value.SWAGGER_ENABLED).toBe('false');
+  });
+});
+
+describe('envValidationSchema — storage, queue and videos', () => {
+  it.each(['STORAGE_ACCESS_KEY', 'STORAGE_SECRET_KEY'])(
+    'should name %s in the error when it is missing',
+    (key) => {
+      const env: Record<string, string> = { ...requiredEnv };
+      delete env[key];
+
+      const { error } = envValidationSchema.validate(env, {
+        allowUnknown: true,
+        abortEarly: false,
+      });
+
+      expect(error?.message).toContain(key);
+    },
+  );
+
+  it('should apply the limits decided for the phase when nothing is set', () => {
+    const result = validate({});
+
+    expect(result.error).toBeUndefined();
+    expect(result.value).toMatchObject({
+      VIDEO_MAX_SIZE_BYTES: 10 * 1024 ** 3,
+      VIDEO_PART_SIZE_BYTES: 64 * 1024 ** 2,
+      VIDEO_MAX_OPEN_UPLOADS: 3,
+      VIDEO_REQUESTS_PER_MINUTE: 60,
+      VIDEO_PLAYBACK_URL_EXPIRATION_HOURS: 48,
+      VIDEO_ABANDONED_UPLOAD_HOURS: 48,
+    });
+  });
+
+  it.each([
+    ['VIDEO_PART_SIZE_BYTES', '5242879'],
+    ['VIDEO_PLAYBACK_URL_EXPIRATION_HOURS', '169'],
+    ['VIDEO_MAX_OPEN_UPLOADS', '0'],
+  ])('should reject %s=%s', (key, value) => {
+    const { error } = validate({ [key]: value });
+    expect(error?.message).toContain(key);
+  });
+});
+
+describe('Test environment isolation', () => {
+  it('should point suites at their own queue and bucket', () => {
+    expect(queueConfig().prefix).toBe('streamtube-test');
+    expect(storageConfig().bucket).toBe('streamtube-test');
+    expect(storageConfig().publicEndpoint).toBe(storageConfig().endpoint);
   });
 });
