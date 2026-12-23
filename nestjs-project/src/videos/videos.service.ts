@@ -57,17 +57,17 @@ export class VideosService {
 
     const id = randomUUID();
     const storageKey = `${id}/videos/original`;
-    let uploadId: string | undefined;
+    // Before the transaction, so a slow storage never holds the database.
+    const uploadId = await this.storageService.createUpload(
+      storageKey,
+      dto.mime_type,
+    );
 
     try {
       const video = await this.dataSource.transaction(async (manager) => {
         const channel = await this.lockChannel(manager, userId);
         await this.assertUploadSlot(manager, channel.id);
 
-        uploadId = await this.storageService.createUpload(
-          storageKey,
-          dto.mime_type,
-        );
         return manager.save(
           manager.create(Video, {
             id,
@@ -93,9 +93,7 @@ export class VideosService {
         part_count: partCount(video),
       };
     } catch (error) {
-      if (uploadId !== undefined) {
-        await this.discardUpload(storageKey, uploadId);
-      }
+      await this.discardUpload(storageKey, uploadId);
       throw error;
     }
   }
@@ -167,8 +165,8 @@ export class VideosService {
   /** Discards the parts already sent and removes the draft. */
   async cancelUpload(userId: string, publicName: string): Promise<void> {
     const video = await this.findOpenUpload(userId, publicName);
-    // Deleting first holds the row: a simultaneous completion waits for the
-    // outcome, and a storage failure brings the draft back.
+    const discarded = await this.abortUpload(video);
+
     await this.dataSource.transaction(async (manager) => {
       const { affected } = await manager.delete(Video, {
         id: video.id,
@@ -177,8 +175,25 @@ export class VideosService {
       if (!affected) {
         throw new UploadNotOpenException();
       }
-      await this.removeFromStorage(video);
+      if (!discarded) {
+        // A completion that did not finish may have left the final file. The
+        // row is held meanwhile, so no other completion can start using it.
+        await this.storageService.deleteObject(video.storage_key);
+      }
     });
+  }
+
+  /** Returns false when the storage no longer knows the upload. */
+  private async abortUpload(video: OpenUpload): Promise<boolean> {
+    try {
+      await this.storageService.abortUpload(video.storage_key, video.upload_id);
+      return true;
+    } catch (error) {
+      if (!(error instanceof UploadExpiredException)) {
+        throw error;
+      }
+      return false;
+    }
   }
 
   /** Another call completed or cancelled the upload meanwhile: looks again. */
@@ -267,19 +282,6 @@ export class VideosService {
         { status: VideoStatus.DRAFT, upload_id: video.upload_id },
       );
       throw error;
-    }
-  }
-
-  private async removeFromStorage(video: OpenUpload): Promise<void> {
-    try {
-      await this.storageService.abortUpload(video.storage_key, video.upload_id);
-    } catch (error) {
-      if (!(error instanceof UploadExpiredException)) {
-        throw error;
-      }
-      // Already gone from the storage: either discarded, or joined by a
-      // completion that did not finish. The draft must not keep the slot.
-      await this.storageService.deleteObject(video.storage_key);
     }
   }
 

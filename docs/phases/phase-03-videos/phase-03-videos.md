@@ -591,6 +591,7 @@ Inicia o envio: cria o rascunho e abre o envio em partes no storage.
 - 409 UPLOAD_LIMIT_REACHED: quando a pessoa já tem 3 envios abertos
 - 413 VIDEO_TOO_LARGE: quando `file_size` passa de 10737418240
 - 415 UNSUPPORTED_VIDEO_FORMAT: quando `mime_type` não é `video/mp4` nem `video/webm`
+- 503 STORAGE_UNAVAILABLE: quando o storage não responde a tempo
 - 400 validation error: quando o corpo é inválido
 - 401: quando o token de acesso falta ou é inválido
 
@@ -635,6 +636,7 @@ Informa as partes que já chegaram ao storage, para retomar o envio.
 **Error responses:**
 - 409 UPLOAD_NOT_OPEN: quando o vídeo não está em `draft`
 - 410 UPLOAD_EXPIRED: quando o storage já descartou o envio
+- 503 STORAGE_UNAVAILABLE: quando o storage não responde a tempo
 - 404 VIDEO_NOT_FOUND: quando o vídeo não existe ou pertence a outra pessoa
 - 401: quando o token de acesso falta ou é inválido
 
@@ -657,6 +659,7 @@ Confere as partes no storage, junta o arquivo e publica o processamento. Pode se
 - 409 UPLOAD_NOT_OPEN: quando o vídeo está em `ready` ou `failed`
 - 410 UPLOAD_EXPIRED: quando o storage já descartou o envio
 - 503 PROCESSING_UNAVAILABLE: quando a fila não aceita o job; o vídeo volta a `draft` e a chamada pode ser repetida
+- 503 STORAGE_UNAVAILABLE: quando o storage não responde a tempo
 - 404 VIDEO_NOT_FOUND: quando o vídeo não existe ou pertence a outra pessoa
 - 401: quando o token de acesso falta ou é inválido
 
@@ -673,6 +676,7 @@ Cancela o envio: descarta as partes no storage e remove o rascunho.
 
 **Error responses:**
 - 409 UPLOAD_NOT_OPEN: quando o vídeo não está em `draft`
+- 503 STORAGE_UNAVAILABLE: quando o storage não responde a tempo
 - 404 VIDEO_NOT_FOUND: quando o vídeo não existe ou pertence a outra pessoa
 - 401: quando o token de acesso falta ou é inválido
 
@@ -806,6 +810,7 @@ Formato herdado de `phase-02-auth/TD-07`: `{ statusCode, error, message }`.
 | UPLOAD_INCOMPLETE | 409 | Upload could not be completed because some of the file did not arrive. Resume the upload to send the rest | Conclusão com partes faltando | Não foi possível finalizar o envio: uma parte do arquivo não chegou, provavelmente por queda de conexão. Continue o envio para mandar o que falta. |
 | UPLOAD_SIZE_MISMATCH | 409 | The uploaded file is different from the one selected at the start. Please start again | Conclusão com todas as partes, mas soma diferente do tamanho declarado; por exemplo, outro arquivo escolhido ao retomar | O arquivo enviado é diferente do escolhido no início. Comece o envio de novo. |
 | UPLOAD_EXPIRED | 410 | Upload has expired because it was inactive for too long. Please start again | O storage já descartou o envio | O envio ficou parado por muito tempo e expirou. Comece de novo. |
+| STORAGE_UNAVAILABLE | 503 | Video storage is temporarily unavailable. Please try again in a few minutes | O storage não responde a tempo | Não conseguimos acessar os vídeos agora, por uma instabilidade nossa. Tente de novo em alguns minutos. |
 | PROCESSING_UNAVAILABLE | 503 | The file was received, but processing is temporarily unavailable. Please try again in a few minutes | A fila não aceitou o job | Seu vídeo chegou inteiro, mas não conseguimos processá-lo agora. Tente de novo em alguns minutos; não é preciso reenviar. |
 | VIDEO_NOT_READY | 409 | This video is not ready yet | Assistir ou baixar antes de `ready` | Este vídeo ainda não está pronto. |
 | VIDEO_NOT_RETRYABLE | 409 | This video cannot be processed again because the problem is in the file. Please upload another file | Nova tentativa com falha do arquivo, ou fora de `failed` | Não adianta tentar de novo, porque o problema está no arquivo. Envie outro. |

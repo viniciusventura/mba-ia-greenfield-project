@@ -165,8 +165,8 @@ describe('VideosService', () => {
 
     await expect(start()).rejects.toThrow(UploadLimitReachedException);
 
-    expect(storage.createUpload).not.toHaveBeenCalled();
-    expect(storage.abortUpload).not.toHaveBeenCalled();
+    expect(manager.save).not.toHaveBeenCalled();
+    expect(storage.abortUpload).toHaveBeenCalledTimes(1);
   });
 
   it('should keep the original error when the upload cannot be discarded', async () => {
@@ -278,15 +278,15 @@ describe('VideosService', () => {
       expect(manager.delete).toHaveBeenCalledTimes(1);
     });
 
-    it('should not touch the storage when the upload was completed meanwhile', async () => {
+    it('should keep the file when the upload was completed meanwhile', async () => {
       givenVideo();
+      storage.abortUpload.mockRejectedValue(new UploadExpiredException());
       manager.delete.mockResolvedValue({ affected: 0 });
 
       await expect(service.cancelUpload('user-1', PUBLIC_NAME)).rejects.toThrow(
         UploadNotOpenException,
       );
 
-      expect(storage.abortUpload).not.toHaveBeenCalled();
       expect(storage.deleteObject).not.toHaveBeenCalled();
     });
 

@@ -1,10 +1,16 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { type AddressInfo, createServer } from 'node:net';
 import { ListPartsCommand, S3Client } from '@aws-sdk/client-s3';
+import { Logger } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { UploadExpiredException } from '../common/exceptions/domain.exception';
 import storageConfig from '../config/storage.config';
-import { STORAGE_INTERNAL_CLIENT } from './storage.constants';
+import {
+  STORAGE_INTERNAL_CLIENT,
+  STORAGE_TIMEOUT_MS,
+} from './storage.constants';
 import { StorageModule } from './storage.module';
 import { StorageService } from './storage.service';
 
@@ -229,6 +235,45 @@ describe('StorageService (integration)', () => {
     await other.close();
   });
 
+  describe('when the storage is out', () => {
+    beforeEach(() => {
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+    });
+
+    it('should give up in a few seconds when it accepts the call and never answers', async () => {
+      const server = createServer(() => {}).listen(0, '127.0.0.1');
+      await once(server, 'listening');
+      const { port } = server.address() as AddressInfo;
+      const other = await createModule({
+        endpoint: `http://127.0.0.1:${port}`,
+      });
+      const startedAt = Date.now();
+
+      await expect(
+        other.get(StorageService).createUpload(key, 'video/mp4'),
+      ).rejects.toMatchObject({
+        errorCode: 'STORAGE_UNAVAILABLE',
+        httpStatus: 503,
+      });
+
+      expect(Date.now() - startedAt).toBeLessThan(
+        STORAGE_TIMEOUT_MS.DEFAULT + 1000,
+      );
+      await other.close();
+      server.close();
+    }, 10000);
+
+    it('should fail when it refuses the connection', async () => {
+      const other = await createModule({ endpoint: 'http://127.0.0.1:1' });
+
+      await expect(
+        other.get(StorageService).createUpload(key, 'video/mp4'),
+      ).rejects.toMatchObject({ errorCode: 'STORAGE_UNAVAILABLE' });
+
+      await other.close();
+    });
+  });
+
   describe('bucket setup', () => {
     it('should keep the files when the application starts again', async () => {
       await service.putObject(key, Buffer.from('kept'), 'video/mp4');
@@ -239,6 +284,7 @@ describe('StorageService (integration)', () => {
     });
 
     it('should try again while the storage is starting', async () => {
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
       const send = jest
         .spyOn(client, 'send')
         .mockImplementationOnce((() =>

@@ -8,6 +8,7 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
 import { AppModule } from '../src/app.module';
+import { StorageUnavailableException } from '../src/common/exceptions/domain.exception';
 import { DomainExceptionFilter } from '../src/common/filters/domain-exception.filter';
 import { ValidationExceptionFilter } from '../src/common/filters/validation-exception.filter';
 import queueConfig from '../src/config/queue.config';
@@ -162,6 +163,22 @@ describe('Video upload (e2e)', () => {
       const res = await startUpload({ file_size: TEN_GIB + 1 }).expect(413);
 
       expect(res.body).toMatchObject({ error: 'VIDEO_TOO_LARGE' });
+    });
+
+    it('should return 503 when the storage is unavailable', async () => {
+      jest
+        .spyOn(storage, 'createUpload')
+        .mockRejectedValueOnce(new StorageUnavailableException());
+
+      const res = await startUpload().expect(503);
+
+      expect(res.body).toEqual({
+        statusCode: 503,
+        error: 'STORAGE_UNAVAILABLE',
+        message:
+          'Video storage is temporarily unavailable. Please try again in a few minutes',
+      });
+      expect(await dataSource.getRepository(Video).count()).toBe(0);
     });
 
     it('should create only 3 out of 5 simultaneous requests', async () => {

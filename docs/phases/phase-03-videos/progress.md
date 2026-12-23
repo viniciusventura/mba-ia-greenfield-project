@@ -24,6 +24,7 @@
   - A listagem das partes não usa o `paginateListParts` do SDK: ele ignora `IsTruncated`, e o MinIO devolve o marcador `"0"` na última página, o que gera um laço infinito. O laço próprio obedece a `IsTruncated`.
   - `requestChecksumCalculation: 'WHEN_REQUIRED'` nos dois clientes: por padrão o SDK assina um checksum do corpo, que não é conhecido ao gerar a URL de uma parte.
   - `StorageModule` já importado no `VideosModule`; ao iniciar, a aplicação cria o bucket.
+  - Revisão após o SI-03.7: toda chamada ao storage tem tempo máximo (5 segundos; 60 para juntar o arquivo) e, sem resposta, falha com `STORAGE_UNAVAILABLE` (503), código acrescentado ao catálogo. Antes, um storage travado prendia as conexões do banco, e até o login parava. Prova com o container pausado e 12 pedidos de envio: o login passou de sem resposta em 12 segundos para 0,1 segundo.
   - Conferido fora do Docker: arquivo baixado por `localhost:9000` com a URL assinada; sem a assinatura, `403`.
 
 ### SI-03.4 — Criar o módulo de fila
@@ -41,7 +42,7 @@
 - **Observations:**
   - A trava na linha do canal foi conferida pelo avesso: sem ela, o teste dos 5 pedidos simultâneos falha.
   - Revisão após o SI-03.7: o caractere nulo, que o PostgreSQL não grava em texto, causava erro `500`. Agora é recusado com `400` no nome do arquivo e no título, e um `publicName` fora do formato responde `404` sem consultar o banco.
-  - O envio é aberto no storage dentro da transação, depois da contagem: um pedido recusado pelo limite não chega ao storage. Se a gravação falhar, o envio é cancelado.
+  - O envio é aberto no storage antes da transação. Se o pedido for recusado pelo limite, ou a gravação falhar, o envio é cancelado.
   - O limite de 60 chamadas por minuto vale por rota e por endereço IP, como o limite já existente.
   - Conferido na aplicação em execução, do cadastro ao início do envio, com o Swagger ligado.
 
@@ -58,10 +59,10 @@
 - **Tests:** 247/247 passing (unit e integração), 97/97 e2e; 20 testes novos em src/videos e 8 em test/videos-upload.e2e-spec.ts
 - **Observations:**
   - A conferência compara o tamanho de cada parte, e não só a soma: partes cortadas no lugar errado podem somar certo, e o storage as recusaria com um erro sem explicação. O código continua sendo `UPLOAD_SIZE_MISMATCH`.
-  - Cancelar e concluir ao mesmo tempo: o cancelamento (SI-03.6) passou a remover o rascunho e só depois mexer no storage, na mesma transação. O MinIO aceita cancelar enquanto junta as partes e mesmo assim cria o arquivo; a conclusão, ao ver que o vídeo foi cancelado, remove esse arquivo.
+  - Cancelar e concluir ao mesmo tempo: o cancelamento (SI-03.6) só remove o rascunho se ele ainda estiver em `draft`, e só apaga o arquivo final depois disso. O MinIO aceita cancelar enquanto junta as partes e mesmo assim cria o arquivo; a conclusão, ao ver que o vídeo foi cancelado, remove esse arquivo.
   - Se a fila falhar em uma repetição com o vídeo já em `processing`, ele continua assim, e não volta a `draft`: o job pode já estar em execução.
   - Conferido fora do Docker, com um arquivo de 150 MiB e o Redis desligado: `503` e volta a `draft`; com o Redis de volta, `202` sem reenviar e um só job.
-  - Após a revisão dos passos 1 a 7 contra os critérios e os contratos: 257/257 (unit e integração) e 103/103 e2e, com o `503` também coberto pela rota.
+  - Após a revisão dos passos 1 a 7 contra os critérios e os contratos: 260/260 (unit e integração) e 104/104 e2e, com o `503` também coberto pela rota.
 
 ### SI-03.8 — Consultar o vídeo e recuperar tarefa perdida
 - **Status:** pending

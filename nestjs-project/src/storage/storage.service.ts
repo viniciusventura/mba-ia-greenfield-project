@@ -12,6 +12,8 @@ import {
   PutObjectCommand,
   S3Client,
   S3ServiceException,
+  type ServiceInputTypes,
+  type ServiceOutputTypes,
   UploadPartCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
@@ -23,14 +25,23 @@ import {
   type OnModuleInit,
 } from '@nestjs/common';
 import type { ConfigType } from '@nestjs/config';
-import { UploadExpiredException } from '../common/exceptions/domain.exception';
+import {
+  StorageUnavailableException,
+  UploadExpiredException,
+} from '../common/exceptions/domain.exception';
 import storageConfig from '../config/storage.config';
 import { attachmentDisposition } from './content-disposition.util';
 import {
   BUCKET_SETUP,
   STORAGE_INTERNAL_CLIENT,
   STORAGE_PUBLIC_CLIENT,
+  STORAGE_TIMEOUT_MS,
 } from './storage.constants';
+
+type StorageCommand<
+  Input extends ServiceInputTypes,
+  Output extends ServiceOutputTypes,
+> = Parameters<typeof S3Client.prototype.send<Input, Output>>[0];
 
 export interface UploadedPart {
   partNumber: number;
@@ -77,7 +88,7 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
 
   /** Starts a multipart upload and returns its id. */
   async createUpload(key: string, contentType: string): Promise<string> {
-    const { UploadId } = await this.client.send(
+    const { UploadId } = await this.send(
       new CreateMultipartUploadCommand({
         Bucket: this.bucket,
         Key: key,
@@ -118,7 +129,7 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
       let marker: string | undefined;
       let hasMore = true;
       while (hasMore) {
-        const page = await this.client.send(
+        const page = await this.send(
           new ListPartsCommand({
             Bucket: this.bucket,
             Key: key,
@@ -147,7 +158,7 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
     parts: Pick<UploadedPart, 'partNumber' | 'etag'>[],
   ): Promise<void> {
     await this.translateMissingUpload(() =>
-      this.client.send(
+      this.send(
         new CompleteMultipartUploadCommand({
           Bucket: this.bucket,
           Key: key,
@@ -159,6 +170,7 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
             })),
           },
         }),
+        STORAGE_TIMEOUT_MS.JOIN,
       ),
     );
   }
@@ -166,7 +178,7 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
   /** Cancels the upload and discards the parts already received. */
   async abortUpload(key: string, uploadId: string): Promise<void> {
     await this.translateMissingUpload(() =>
-      this.client.send(
+      this.send(
         new AbortMultipartUploadCommand({
           Bucket: this.bucket,
           Key: key,
@@ -179,7 +191,7 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
   /** Size of a stored file, or `null` when it does not exist. */
   async getObjectSize(key: string): Promise<number | null> {
     try {
-      const { ContentLength } = await this.client.send(
+      const { ContentLength } = await this.send(
         new HeadObjectCommand({ Bucket: this.bucket, Key: key }),
       );
       return ContentLength ?? null;
@@ -196,7 +208,7 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
     body: Buffer,
     contentType: string,
   ): Promise<void> {
-    await this.client.send(
+    await this.send(
       new PutObjectCommand({
         Bucket: this.bucket,
         Key: key,
@@ -208,9 +220,7 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
 
   /** Removes a file. Removing one that does not exist is not an error. */
   async deleteObject(key: string): Promise<void> {
-    await this.client.send(
-      new DeleteObjectCommand({ Bucket: this.bucket, Key: key }),
-    );
+    await this.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
   }
 
   /** Read URL for the worker, which reaches the storage from inside the network. */
@@ -247,7 +257,7 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
   /** Buckets are private unless a policy says otherwise, and none is set here. */
   private async ensureBucket(): Promise<void> {
     try {
-      await this.client.send(new HeadBucketCommand({ Bucket: this.bucket }));
+      await this.send(new HeadBucketCommand({ Bucket: this.bucket }));
     } catch (error) {
       if (!isNotFound(error)) {
         throw error;
@@ -258,7 +268,7 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
 
   private async createBucket(): Promise<void> {
     try {
-      await this.client.send(new CreateBucketCommand({ Bucket: this.bucket }));
+      await this.send(new CreateBucketCommand({ Bucket: this.bucket }));
       this.logger.log(`Bucket "${this.bucket}" created`);
     } catch (error) {
       // The API and the worker may start together; the other one got here first.
@@ -269,6 +279,30 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
         return;
       }
       throw error;
+    }
+  }
+
+  /**
+   * A storage that accepts the connection and never answers would hold the
+   * request forever, so every call has a limit.
+   */
+  private async send<
+    Input extends ServiceInputTypes,
+    Output extends ServiceOutputTypes,
+  >(
+    command: StorageCommand<Input, Output>,
+    timeoutMs: number = STORAGE_TIMEOUT_MS.DEFAULT,
+  ): Promise<Output> {
+    try {
+      return await this.client.send(command, {
+        abortSignal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (error) {
+      if (!isOutage(error)) {
+        throw error;
+      }
+      this.logger.error('Storage is unavailable', error);
+      throw new StorageUnavailableException();
     }
   }
 
@@ -287,6 +321,14 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
       throw error;
     }
   }
+}
+
+/** No answer, or an internal error of the storage; a refusal is not an outage. */
+function isOutage(error: unknown): boolean {
+  return !(
+    error instanceof S3ServiceException &&
+    (error.$metadata.httpStatusCode ?? 500) < 500
+  );
 }
 
 function isNotFound(error: unknown): boolean {

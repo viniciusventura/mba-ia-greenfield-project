@@ -72,6 +72,11 @@ export class VideosController {
     description: 'The file is neither MP4 nor WebM',
     schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
   })
+  @ApiResponse({
+    status: 503,
+    description: 'The storage is temporarily unavailable',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
   async startUpload(
     @CurrentUser() user: JwtPayload,
     @Body() dto: StartUploadDto,
@@ -150,6 +155,11 @@ export class VideosController {
     description: 'The upload has expired',
     schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
   })
+  @ApiResponse({
+    status: 503,
+    description: 'The storage is temporarily unavailable',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
   async getUploadProgress(
     @CurrentUser() user: JwtPayload,
     @Param('publicName') publicName: string,
@@ -193,7 +203,7 @@ export class VideosController {
   @ApiResponse({
     status: 503,
     description:
-      'Processing is temporarily unavailable; repeat the call later, without sending the file again',
+      'The storage or the processing is temporarily unavailable; repeat the call later, without sending the file again',
     schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
   })
   async completeUpload(
@@ -223,6 +233,11 @@ export class VideosController {
   @ApiResponse({
     status: 409,
     description: 'The upload has already been completed',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 503,
+    description: 'The storage is temporarily unavailable',
     schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
   })
   async cancelUpload(

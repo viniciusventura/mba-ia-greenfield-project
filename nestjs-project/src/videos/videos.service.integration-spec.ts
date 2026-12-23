@@ -8,7 +8,10 @@ import { DataSource } from 'typeorm';
 import { RefreshToken } from '../auth/entities/refresh-token.entity';
 import { VerificationToken } from '../auth/entities/verification-token.entity';
 import { Channel } from '../channels/entities/channel.entity';
-import { UploadExpiredException } from '../common/exceptions/domain.exception';
+import {
+  StorageUnavailableException,
+  UploadExpiredException,
+} from '../common/exceptions/domain.exception';
 import queueConfig from '../config/queue.config';
 import storageConfig from '../config/storage.config';
 import videosConfig from '../config/videos.config';
@@ -130,6 +133,44 @@ describe('VideosService (integration)', () => {
       UploadExpiredException,
     );
     expect(await dataSource.getRepository(Video).count()).toBe(0);
+  });
+
+  it('should leave the database free while the storage does not answer', async () => {
+    const draft = await service.startUpload(channel.user_id, {
+      file_name: 'video.mp4',
+      file_size: 1000,
+      mime_type: 'video/mp4',
+    });
+    let release = () => {};
+    const stuck = new Promise<never>((_, reject) => {
+      release = () => reject(new StorageUnavailableException());
+    });
+    jest.spyOn(storage, 'createUpload').mockReturnValue(stuck);
+    jest.spyOn(storage, 'abortUpload').mockReturnValue(stuck);
+    // More of each than the connections in the pool (10).
+    const requests = Array.from({ length: 12 }, () => [
+      service.startUpload(channel.user_id, {
+        file_name: 'video.mp4',
+        file_size: 1000,
+        mime_type: 'video/mp4',
+      }),
+      service.cancelUpload(channel.user_id, draft.public_name),
+    ]).flat();
+    const outcomes = Promise.allSettled(requests);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    const answer = await Promise.race([
+      dataSource.getRepository(User).count(),
+      new Promise((resolve) => setTimeout(() => resolve('stuck'), 1000)),
+    ]);
+
+    release();
+    expect(answer).toBe(1);
+    expect((await outcomes).map(({ status }) => status)).toEqual(
+      Array(24).fill('rejected'),
+    );
+    expect(await dataSource.getRepository(Video).count()).toBe(1);
+    jest.restoreAllMocks(); // lets the cleanup reach the storage
   });
 
   it('should count only drafts, and only those of the same person', async () => {

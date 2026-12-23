@@ -59,6 +59,16 @@ export class UploadExpiredException extends DomainException {
   }
 }
 
+export class StorageUnavailableException extends DomainException {
+  constructor() {
+    super(
+      'STORAGE_UNAVAILABLE',
+      503,
+      'Video storage is temporarily unavailable. Please try again in a few minutes',
+    );
+  }
+}
+
 export class ProcessingUnavailableException extends DomainException {
   constructor() {
     super(
