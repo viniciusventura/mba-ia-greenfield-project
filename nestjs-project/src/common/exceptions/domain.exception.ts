@@ -58,3 +58,13 @@ export class UploadExpiredException extends DomainException {
     );
   }
 }
+
+export class ProcessingUnavailableException extends DomainException {
+  constructor() {
+    super(
+      'PROCESSING_UNAVAILABLE',
+      503,
+      'The file was received, but processing is temporarily unavailable. Please try again in a few minutes',
+    );
+  }
+}

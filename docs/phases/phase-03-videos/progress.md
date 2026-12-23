@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 3/16 completed
+**SIs:** 4/16 completed
 
 ### SI-03.1 — Preparar storage, fila e configuração
 - **Status:** completed
@@ -27,9 +27,13 @@
   - Conferido fora do Docker: arquivo baixado por `localhost:9000` com a URL assinada; sem a assinatura, `403`.
 
 ### SI-03.4 — Criar o módulo de fila
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 188/188 passing (unit e integração), 52/52 e2e; 10 testes novos em src/queue, com o Redis real
+- **Observations:**
+  - O limite de 3 segundos sem o Redis fica no `VideoQueueService`, e não na conexão: o `@nestjs/bullmq` reaproveita a conexão da fila no worker, que precisa esperar a volta do Redis.
+  - Ao estourar o limite, a operação para antes de gravar, para a tarefa não surgir depois de a API ter respondido com erro. Só uma gravação já enviada no instante da queda ainda pode valer: o SI-03.10 deve conferir o status do vídeo antes de processar.
+  - Job com sucesso é removido da fila (o resultado fica no banco); job com falha fica 7 dias para análise.
+  - O `QueueModule` ainda não é importado pela aplicação; entra no SI-03.7, seu primeiro uso.
 
 ### SI-03.5 — Iniciar o envio do vídeo
 - **Status:** pending
