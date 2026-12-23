@@ -53,6 +53,8 @@ _Divergência a corrigir no fechamento da fase:_ `docs/diagrams/software-arch.me
 
 **Decision:** A (BullMQ com Redis)
 
+**Libraries:** @nestjs/bullmq, bullmq, ioredis
+
 ---
 
 ## TD-02: Distribuição do MinIO no Compose
@@ -127,6 +129,8 @@ _Divergência a corrigir no fechamento da fase:_ `docs/diagrams/software-arch.me
 **Recommendation:** **Option A (multipart com URLs pré-assinadas)** — é a única em que nenhum servidor nosso carrega os bytes e que limita cada autorização a uma parte de um vídeo. Com partes de 64 MiB, 10GB dão cerca de 160 partes.
 
 **Decision:** A (multipart do S3 com URLs pré-assinadas)
+
+**Libraries:** @aws-sdk/client-s3, @aws-sdk/s3-request-presigner
 
 ---
 
@@ -241,6 +245,9 @@ _Divergência a corrigir no fechamento da fase:_ `docs/diagrams/software-arch.me
 
 **Note:** Pesou também o custo: baixar o arquivo exigiria até 10GB de disco por vídeo em processamento, e disco é um gasto relevante em nuvem. O frame da thumbnail fica em 10% da duração.
 
+**Revisions:**
+- 2026-12-23 — Formatos aceitos: só MP4 e WebM. A API recusa outros tipos ao iniciar o envio, e o worker confere o conteúdo com `ffprobe`; o que não corresponder vai para `failed` com o motivo. MOV e AVI ficam de fora. Rationale: esta fase não converte vídeos, e `ready` deve significar que o navegador consegue tocar.
+
 ---
 
 ## TD-08: Identificador da URL única
@@ -346,6 +353,9 @@ _Divergência a corrigir no fechamento da fase:_ `docs/diagrams/software-arch.me
 
 **Note:** Critério: o status existe para quem usa. Estar na fila não interessa ao usuário; `processing` com um indicador de andamento na tela já basta.
 
+**Revisions:**
+- 2026-12-23 — Título do rascunho: nome do arquivo sem a extensão, usado como padrão; o cliente pode mandar outro ao iniciar o envio. Rationale: o pré-cadastro continua automático, e a edição posterior é da Fase 04.
+
 ---
 
 ## TD-11: Falhas entre o banco, a fila e o worker
@@ -378,6 +388,9 @@ _Divergência a corrigir no fechamento da fase:_ `docs/diagrams/software-arch.me
 **Decision:** A (conclusão repetível e job identificado pelo vídeo), com verificação na consulta de status
 
 **Note:** A consulta de status, feita de tempos em tempos pelo cliente, também confere a fila: se o vídeo está em `processing` e o job não existe, a API o recria. O identificador do vídeo no job impede duplicação. Isso cobre a queda da API entre gravar e publicar sem a tarefa agendada da opção C. Limitação: a recuperação só ocorre quando alguém consulta o vídeo. O limite de chamadas dessa rota precisa comportar a consulta periódica (o padrão é 10 por minuto). A retomada após recarregar a página usa a listagem de partes de TD-03.
+
+**Revisions:**
+- 2026-12-23 — Vídeo em `failed` pode voltar a `processing` sem novo envio, só quando a falha foi do sistema. Falha do arquivo é definitiva, e a API recusa a nova tentativa. O tipo da falha é gravado junto do motivo. Um job já encerrado com o mesmo identificador precisa ser removido antes de criar o novo. Rationale: o arquivo está íntegro no storage, e a pessoa não deve reenviar até 10GB por uma falha nossa.
 
 ---
 
@@ -463,6 +476,72 @@ _Divergência a corrigir no fechamento da fase:_ `docs/diagrams/software-arch.me
 
 **Note:** Os testes ligam o próprio worker, que consome só a fila de teste. A suíte continua rodando em sequência (`maxWorkers: 1`).
 
+**Revisions:**
+- 2026-12-23 — Reafirmado que os testes de storage usam o MinIO real. O guia de testes do projeto, que aceita um adaptador local, será atualizado no fechamento da fase. Rationale: links assinados e envio em partes só são validados de verdade no storage real.
+
+---
+
+## TD-15: Biblioteca de acesso ao storage
+
+**Scope:** Backend
+
+**Capability:** Serviço de armazenamento de arquivos (vídeos e thumbnails)
+
+**Context:** A API e o worker precisam assinar URLs, controlar o envio em partes e gravar a thumbnail. A escolha define o módulo de storage e a troca do MinIO pelo S3 em produção. Depende de TD-03 e TD-04.
+
+**Options:**
+
+### Option A: AWS SDK v3
+- Cliente oficial do S3 (`@aws-sdk/client-s3`) e o assinador de URLs (`@aws-sdk/s3-request-presigner`). Funciona com qualquer storage compatível, informando o endereço.
+- **Pros:** mesmo código no MinIO e no S3; só mudam endereço e credenciais. Mantido ativamente. Foi usado nos testes desta fase, com sucesso, no MinIO e no AIStor.
+- **Cons:** API mais verbosa, com um comando por operação.
+
+### Option B: Cliente `minio`
+- Biblioteca JavaScript da própria MinIO.
+- **Pros:** métodos mais diretos para tarefas comuns.
+- **Cons:** última publicação em fevereiro de 2026, de uma empresa que encerrou a edição comunitária do servidor. Menos usada com o S3 em produção.
+
+**Recommendation:** **Option A (AWS SDK v3)** — deixa o código igual em desenvolvimento e produção e não depende de mais um pacote da MinIO.
+
+**Decision:** A (AWS SDK v3)
+
+**Note:** Pesou a facilidade de subir em produção no S3 no futuro.
+
+**Libraries:** @aws-sdk/client-s3, @aws-sdk/s3-request-presigner
+
+---
+
+## TD-16: Limites de uso por pessoa
+
+**Scope:** Backend
+
+**Capability:** Upload de vídeos com suporte a arquivos de até 10GB sem impacto na performance
+
+**Context:** O limite de chamadas atual, de 10 por minuto, foi criado para a autenticação (`phase-02-auth/TD-08`), mas vale para todas as rotas. A consulta periódica de status (TD-11) o ultrapassa: a cada 5 segundos, são 12 por minuto. Além disso, limitar chamadas não impede que uma pessoa abra vários envios de 10GB ao mesmo tempo.
+
+**Options:**
+
+### Option A: Limite próprio nas rotas de vídeo e máximo de envios simultâneos
+- As rotas de vídeo passam a 60 chamadas por minuto, e cada pessoa pode ter no máximo 3 envios abertos. As rotas de autenticação continuam com 10.
+- **Pros:** a consulta de status funciona com folga. Protege os endpoints e também o espaço do storage.
+- **Cons:** a contagem de envios precisa resistir a pedidos feitos ao mesmo tempo. Um envio abandonado ocupa a vaga até ser cancelado ou expurgado.
+
+### Option B: Só o limite de chamadas
+- As rotas de vídeo passam a 60 por minuto, sem limitar envios.
+- **Pros:** apenas configuração.
+- **Cons:** uma pessoa pode ocupar o storage com muitos envios grandes.
+
+### Option C: Manter 10 por minuto em tudo
+- O cliente consulta o status no máximo a cada 10 segundos.
+- **Pros:** nada a mudar.
+- **Cons:** fica no limite; duas abas abertas já causam bloqueio.
+
+**Recommendation:** **Option A (dois limites)** — cada um cobre um risco diferente, chamadas em excesso e espaço ocupado, sem mexer na proteção do login.
+
+**Decision:** A (60 chamadas por minuto nas rotas de vídeo e até 3 envios simultâneos por pessoa)
+
+**Note:** Os 3 envios contam vídeos em `draft` com envio aberto; `processing`, `ready` e `failed` não contam. Cancelar o envio ou o expurgo de TD-12 libera a vaga. Os dois valores são configuráveis.
+
 ---
 
 ## Decisions Summary
@@ -483,6 +562,8 @@ _Divergência a corrigir no fechamento da fase:_ `docs/diagrams/software-arch.me
 | TD-12 | Backend | Uploads abandonados | A (expiração pelo storage) | B (limpeza pela aplicação, com tarefa agendada) |
 | TD-13 | Backend | Quem pode assistir e baixar nesta fase | A (quem tem o link) | B (somente o dono) |
 | TD-14 | Repo-wide | Isolamento da fila e do storage nos testes | A (fila e bucket de teste) | A (fila e bucket próprios para os testes, com worker iniciado pelo teste) |
+| TD-15 | Backend | Biblioteca de acesso ao storage | A (AWS SDK v3) | A (AWS SDK v3) |
+| TD-16 | Backend | Limites de uso por pessoa | A (dois limites) | A (60 chamadas por minuto nas rotas de vídeo e até 3 envios simultâneos por pessoa) |
 
 ---
 
