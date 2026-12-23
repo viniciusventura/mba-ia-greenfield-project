@@ -3,14 +3,18 @@ import { Test } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
 import {
   InvalidPartNumberException,
+  ProcessingUnavailableException,
   UnsupportedVideoFormatException,
   UploadExpiredException,
+  UploadIncompleteException,
   UploadLimitReachedException,
   UploadNotOpenException,
+  UploadSizeMismatchException,
   VideoNotFoundException,
   VideoTooLargeException,
 } from '../common/exceptions/domain.exception';
 import videosConfig from '../config/videos.config';
+import { VideoQueueService } from '../queue/video-queue.service';
 import { StorageService } from '../storage/storage.service';
 import type { StartUploadDto } from './dto/start-upload.dto';
 import { type Video, VideoStatus } from './entities/video.entity';
@@ -27,6 +31,7 @@ describe('VideosService', () => {
     countBy: jest.fn(),
     create: jest.fn((_entity: unknown, data: unknown) => data),
     save: jest.fn((video: unknown) => Promise.resolve(video)),
+    delete: jest.fn(),
   };
   const storage = {
     createUpload: jest.fn(),
@@ -34,7 +39,10 @@ describe('VideosService', () => {
     signPartUrl: jest.fn(),
     listParts: jest.fn(),
     deleteObject: jest.fn(),
+    completeUpload: jest.fn(),
+    getObjectSize: jest.fn(),
   };
+  const queue = { publish: jest.fn() };
   const query = {
     addSelect: jest.fn().mockReturnThis(),
     innerJoin: jest.fn().mockReturnThis(),
@@ -44,7 +52,7 @@ describe('VideosService', () => {
   };
   const videoRepository = {
     createQueryBuilder: () => query,
-    delete: jest.fn(),
+    update: jest.fn(),
   };
 
   beforeEach(async () => {
@@ -53,6 +61,10 @@ describe('VideosService', () => {
     manager.countBy.mockResolvedValue(0);
     storage.createUpload.mockResolvedValue('upload-1');
     storage.abortUpload.mockResolvedValue(undefined);
+    storage.completeUpload.mockResolvedValue(undefined);
+    queue.publish.mockResolvedValue(undefined);
+    manager.delete.mockResolvedValue({ affected: 1 });
+    videoRepository.update.mockResolvedValue({ affected: 1 });
 
     const module = await Test.createTestingModule({
       providers: [
@@ -66,6 +78,7 @@ describe('VideosService', () => {
           },
         },
         { provide: StorageService, useValue: storage },
+        { provide: VideoQueueService, useValue: queue },
         {
           provide: videosConfig.KEY,
           useValue: {
@@ -229,18 +242,152 @@ describe('VideosService', () => {
       expect(storage.deleteObject).toHaveBeenCalledWith(
         'video-1/videos/original',
       );
-      expect(videoRepository.delete).toHaveBeenCalledTimes(1);
+      expect(manager.delete).toHaveBeenCalledTimes(1);
     });
 
-    it('should keep the draft when the storage is unavailable', async () => {
+    it('should not touch the storage when the upload was completed meanwhile', async () => {
       givenVideo();
-      storage.abortUpload.mockRejectedValue(new Error('storage is down'));
+      manager.delete.mockResolvedValue({ affected: 0 });
 
       await expect(service.cancelUpload('user-1', 'name')).rejects.toThrow(
-        'storage is down',
+        UploadNotOpenException,
       );
 
-      expect(videoRepository.delete).not.toHaveBeenCalled();
+      expect(storage.abortUpload).not.toHaveBeenCalled();
+      expect(storage.deleteObject).not.toHaveBeenCalled();
+    });
+
+    describe('completeUpload', () => {
+      const complete = () => service.completeUpload('user-1', 'name');
+
+      function givenParts(sizes: number[]): void {
+        storage.listParts.mockResolvedValue(
+          sizes.map((sizeBytes, index) => ({
+            partNumber: index + 1,
+            etag: `etag-${index + 1}`,
+            sizeBytes,
+          })),
+        );
+      }
+
+      beforeEach(() => {
+        // Two parts, the last one with 1000 bytes.
+        givenVideo({ public_name: 'name', size_bytes: 64 * MIB + 1000 });
+        givenParts([64 * MIB, 1000]);
+      });
+
+      it('should join the parts, and only then publish', async () => {
+        await expect(complete()).resolves.toEqual({
+          public_name: 'name',
+          status: VideoStatus.PROCESSING,
+        });
+
+        expect(videoRepository.update).toHaveBeenCalledTimes(1);
+        const order = [
+          storage.completeUpload,
+          videoRepository.update,
+          queue.publish,
+        ].map((mock) => mock.mock.invocationCallOrder[0]);
+        expect(order).toEqual([...order].sort((a, b) => a - b));
+      });
+
+      it.each([
+        ['no part arrived', [], UploadIncompleteException],
+        ['a part is missing', [64 * MIB], UploadIncompleteException],
+        ['the file is smaller', [64 * MIB, 999], UploadSizeMismatchException],
+        ['the file is larger', [64 * MIB, 1001], UploadSizeMismatchException],
+        [
+          'the sum matches, but the file was cut in the wrong place',
+          [1000, 64 * MIB],
+          UploadSizeMismatchException,
+        ],
+      ])('should change nothing when %s', async (_case, sizes, exception) => {
+        givenParts(sizes);
+
+        await expect(complete()).rejects.toThrow(exception);
+
+        expect(storage.completeUpload).not.toHaveBeenCalled();
+        expect(videoRepository.update).not.toHaveBeenCalled();
+        expect(queue.publish).not.toHaveBeenCalled();
+      });
+
+      it('should go on when the parts were already joined', async () => {
+        storage.listParts.mockRejectedValue(new UploadExpiredException());
+        storage.getObjectSize.mockResolvedValue(64 * MIB + 1000);
+
+        await complete();
+
+        expect(queue.publish).toHaveBeenCalledWith('video-1');
+      });
+
+      it('should fail when the upload expired without being joined', async () => {
+        storage.listParts.mockRejectedValue(new UploadExpiredException());
+        storage.getObjectSize.mockResolvedValue(null);
+
+        await expect(complete()).rejects.toThrow(UploadExpiredException);
+
+        expect(videoRepository.update).not.toHaveBeenCalled();
+      });
+
+      it('should return to draft, with its upload, when the queue is down', async () => {
+        queue.publish.mockRejectedValue(new ProcessingUnavailableException());
+
+        await expect(complete()).rejects.toThrow(
+          ProcessingUnavailableException,
+        );
+
+        expect(videoRepository.update).toHaveBeenLastCalledWith(
+          { id: 'video-1', status: VideoStatus.PROCESSING },
+          { status: VideoStatus.DRAFT, upload_id: 'upload-1' },
+        );
+      });
+
+      it('should only publish again when it is already processing', async () => {
+        givenVideo({ status: VideoStatus.PROCESSING, upload_id: null });
+
+        await complete();
+
+        expect(queue.publish).toHaveBeenCalledWith('video-1');
+        expect(storage.listParts).not.toHaveBeenCalled();
+        expect(videoRepository.update).not.toHaveBeenCalled();
+      });
+
+      it('should keep it processing when publishing again fails', async () => {
+        givenVideo({ status: VideoStatus.PROCESSING, upload_id: null });
+        queue.publish.mockRejectedValue(new ProcessingUnavailableException());
+
+        await expect(complete()).rejects.toThrow(
+          ProcessingUnavailableException,
+        );
+
+        // A job may already be running.
+        expect(videoRepository.update).not.toHaveBeenCalled();
+      });
+
+      it.each([VideoStatus.READY, VideoStatus.FAILED])(
+        'should fail when the video is %s',
+        async (status) => {
+          givenVideo({ status, upload_id: null });
+
+          await expect(complete()).rejects.toThrow(UploadNotOpenException);
+
+          expect(queue.publish).not.toHaveBeenCalled();
+        },
+      );
+
+      it('should remove the joined file when the video was cancelled meanwhile', async () => {
+        videoRepository.update.mockResolvedValue({ affected: 0 });
+        query.getOne
+          .mockResolvedValueOnce(await query.getOne())
+          .mockResolvedValue(null);
+
+        await expect(complete()).rejects.toThrow(VideoNotFoundException);
+
+        expect(storage.deleteObject).toHaveBeenCalledWith(
+          'video-1/videos/original',
+        );
+        expect(queue.publish).not.toHaveBeenCalled();
+      });
     });
   });
 });

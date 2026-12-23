@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { type AddressInfo, connect, createServer, type Socket } from 'node:net';
 import { getQueueToken } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { Queue, UnrecoverableError, Worker } from 'bullmq';
 import queueConfig from '../config/queue.config';
+import { startRedisProxy } from '../test/redis-proxy';
 import {
   JOBS,
   type ProcessVideoJobData,
@@ -206,41 +206,3 @@ describe('VideoQueueService (integration)', () => {
     }, 20000);
   });
 });
-
-/** Forwards to the real Redis, and can be taken down without affecting it. */
-async function startRedisProxy(): Promise<{
-  port: number;
-  start: () => Promise<void>;
-  stop: () => Promise<void>;
-}> {
-  const sockets = new Set<Socket>();
-  const server = createServer((inbound) => {
-    const outbound = connect(port, host);
-    for (const socket of [inbound, outbound]) {
-      sockets.add(socket);
-      socket.on('error', () => socket.destroy());
-      socket.on('close', () => {
-        sockets.delete(socket);
-        inbound.destroy();
-        outbound.destroy();
-      });
-    }
-    inbound.pipe(outbound).pipe(inbound);
-  });
-  const listen = (listenPort: number) =>
-    new Promise<void>((resolve) =>
-      server.listen(listenPort, '127.0.0.1', resolve),
-    );
-
-  await listen(0);
-  const proxyPort = (server.address() as AddressInfo).port;
-  return {
-    port: proxyPort,
-    start: () => listen(proxyPort),
-    stop: () =>
-      new Promise<void>((resolve) => {
-        server.close(() => resolve());
-        sockets.forEach((socket) => socket.destroy());
-      }),
-  };
-}

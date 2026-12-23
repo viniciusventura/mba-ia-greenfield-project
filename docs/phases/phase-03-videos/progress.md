@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 6/16 completed
+**SIs:** 7/16 completed
 
 ### SI-03.1 — Preparar storage, fila e configuração
 - **Status:** completed
@@ -52,9 +52,13 @@
   - Conferido fora do Docker, com um arquivo de 150 MiB: envio da parte 1, consulta, envio só das que faltavam e cancelamento. O MinIO também aceita o envio a partir do navegador (CORS).
 
 ### SI-03.7 — Concluir o envio
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 247/247 passing (unit e integração), 97/97 e2e; 20 testes novos em src/videos e 8 em test/videos-upload.e2e-spec.ts
+- **Observations:**
+  - A conferência compara o tamanho de cada parte, e não só a soma: partes cortadas no lugar errado podem somar certo, e o storage as recusaria com um erro sem explicação. O código continua sendo `UPLOAD_SIZE_MISMATCH`.
+  - Cancelar e concluir ao mesmo tempo: o cancelamento (SI-03.6) passou a remover o rascunho e só depois mexer no storage, na mesma transação. O MinIO aceita cancelar enquanto junta as partes e mesmo assim cria o arquivo; a conclusão, ao ver que o vídeo foi cancelado, remove esse arquivo.
+  - Se a fila falhar em uma repetição com o vídeo já em `processing`, ele continua assim, e não volta a `draft`: o job pode já estar em execução.
+  - Conferido fora do Docker, com um arquivo de 150 MiB e o Redis desligado: `503` e volta a `draft`; com o Redis de volta, `202` sem reenviar e um só job.
 
 ### SI-03.8 — Consultar o vídeo e recuperar tarefa perdida
 - **Status:** pending

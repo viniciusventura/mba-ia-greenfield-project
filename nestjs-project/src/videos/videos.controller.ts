@@ -20,6 +20,7 @@ import type { JwtPayload } from '../auth/auth.types';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { ApiErrorEnvelope } from '../common/openapi/api-error-envelope.dto';
 import videosConfig from '../config/videos.config';
+import { CompleteUploadResponseDto } from './dto/complete-upload-response.dto';
 import { SignPartsResponseDto } from './dto/sign-parts-response.dto';
 import { SignPartsDto } from './dto/sign-parts.dto';
 import { StartUploadResponseDto } from './dto/start-upload-response.dto';
@@ -154,6 +155,52 @@ export class VideosController {
     @Param('publicName') publicName: string,
   ): Promise<UploadProgressResponseDto> {
     return this.videosService.getUploadProgress(user.sub, publicName);
+  }
+
+  @Post(':publicName/upload/complete')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @ApiOperation({
+    summary: 'Complete the upload',
+    description:
+      'Checks the parts, joins the file and starts the processing. Safe to repeat: the file is not sent again and the video is processed once.',
+  })
+  @ApiResponse({
+    status: 202,
+    description: 'File received, processing requested',
+    type: CompleteUploadResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'The video does not exist or belongs to someone else',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 409,
+    description:
+      'Parts are missing, the file differs from the one declared, or the upload has already been completed',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 410,
+    description: 'The upload has expired',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 503,
+    description:
+      'Processing is temporarily unavailable; repeat the call later, without sending the file again',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  async completeUpload(
+    @CurrentUser() user: JwtPayload,
+    @Param('publicName') publicName: string,
+  ): Promise<CompleteUploadResponseDto> {
+    return this.videosService.completeUpload(user.sub, publicName);
   }
 
   @Delete(':publicName/upload')

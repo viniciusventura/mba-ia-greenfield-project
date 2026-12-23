@@ -7,13 +7,17 @@ import {
   InvalidPartNumberException,
   UnsupportedVideoFormatException,
   UploadExpiredException,
+  UploadIncompleteException,
   UploadLimitReachedException,
   UploadNotOpenException,
+  UploadSizeMismatchException,
   VideoNotFoundException,
   VideoTooLargeException,
 } from '../common/exceptions/domain.exception';
 import videosConfig from '../config/videos.config';
-import { StorageService } from '../storage/storage.service';
+import { VideoQueueService } from '../queue/video-queue.service';
+import { StorageService, type UploadedPart } from '../storage/storage.service';
+import type { CompleteUploadResponseDto } from './dto/complete-upload-response.dto';
 import type { StartUploadResponseDto } from './dto/start-upload-response.dto';
 import type { StartUploadDto } from './dto/start-upload.dto';
 import type { SignPartsResponseDto } from './dto/sign-parts-response.dto';
@@ -31,6 +35,7 @@ export class VideosService {
   constructor(
     private readonly dataSource: DataSource,
     private readonly storageService: StorageService,
+    private readonly videoQueueService: VideoQueueService,
     @Inject(videosConfig.KEY)
     private readonly config: ConfigType<typeof videosConfig>,
   ) {}
@@ -137,9 +142,116 @@ export class VideosService {
     };
   }
 
+  /**
+   * Joins the parts and asks for the video to be processed. Safe to repeat: each
+   * call goes on from where the previous one stopped, with a single job.
+   */
+  async completeUpload(
+    userId: string,
+    publicName: string,
+  ): Promise<CompleteUploadResponseDto> {
+    const video = await this.findOwnVideo(userId, publicName);
+
+    if (video.status === VideoStatus.PROCESSING) {
+      await this.videoQueueService.publish(video.id);
+    } else {
+      assertOpenUpload(video);
+      await this.joinParts(video);
+      if (!(await this.markAsProcessing(video))) {
+        return this.completeAfterChange(userId, publicName, video.storage_key);
+      }
+      await this.publishOrReopen(video);
+    }
+    return { public_name: video.public_name, status: VideoStatus.PROCESSING };
+  }
+
   /** Discards the parts already sent and removes the draft. */
   async cancelUpload(userId: string, publicName: string): Promise<void> {
     const video = await this.findOpenUpload(userId, publicName);
+    // Deleting first holds the row: a simultaneous completion waits for the
+    // outcome, and a storage failure brings the draft back.
+    await this.dataSource.transaction(async (manager) => {
+      const { affected } = await manager.delete(Video, {
+        id: video.id,
+        status: VideoStatus.DRAFT,
+      });
+      if (!affected) {
+        throw new UploadNotOpenException();
+      }
+      await this.removeFromStorage(video);
+    });
+  }
+
+  /** Another call completed or cancelled the upload meanwhile: looks again. */
+  private async completeAfterChange(
+    userId: string,
+    publicName: string,
+    storageKey: string,
+  ): Promise<CompleteUploadResponseDto> {
+    try {
+      return await this.completeUpload(userId, publicName);
+    } catch (error) {
+      if (error instanceof VideoNotFoundException) {
+        // The storage accepts a cancellation while it joins the parts, and
+        // still creates the file, which nobody else would remove.
+        await this.storageService.deleteObject(storageKey);
+      }
+      throw error;
+    }
+  }
+
+  private async joinParts(video: OpenUpload): Promise<void> {
+    try {
+      const parts = await this.storageService.listParts(
+        video.storage_key,
+        video.upload_id,
+      );
+      assertAllParts(video, parts);
+      await this.storageService.completeUpload(
+        video.storage_key,
+        video.upload_id,
+        parts,
+      );
+    } catch (error) {
+      if (!(error instanceof UploadExpiredException)) {
+        throw error;
+      }
+      // The storage also forgets the upload once the parts are joined, so the
+      // final file tells an earlier completion from an expired upload.
+      const size = await this.storageService.getObjectSize(video.storage_key);
+      if (size === null) {
+        throw error;
+      }
+    }
+  }
+
+  /** Returns false when the video is no longer a draft. */
+  private async markAsProcessing(video: OpenUpload): Promise<boolean> {
+    const { affected } = await this.dataSource
+      .getRepository(Video)
+      .update(
+        { id: video.id, status: VideoStatus.DRAFT },
+        { status: VideoStatus.PROCESSING, upload_id: null },
+      );
+    return affected === 1;
+  }
+
+  /** Without a job, the video goes back to draft so the completion can be repeated. */
+  private async publishOrReopen(video: OpenUpload): Promise<void> {
+    try {
+      await this.videoQueueService.publish(video.id);
+    } catch (error) {
+      await this.dataSource
+        .getRepository(Video)
+        .update(
+          { id: video.id, status: VideoStatus.PROCESSING },
+          { status: VideoStatus.DRAFT, upload_id: video.upload_id },
+        );
+      throw error;
+    }
+  }
+
+  private async removeFromStorage(video: OpenUpload): Promise<void> {
     try {
       await this.storageService.abortUpload(video.storage_key, video.upload_id);
     } catch (error) {
@@ -150,9 +262,6 @@ export class VideosService {
       // completion that did not finish. The draft must not keep the slot.
       await this.storageService.deleteObject(video.storage_key);
     }
-    await this.dataSource
-      .getRepository(Video)
-      .delete({ id: video.id, status: VideoStatus.DRAFT });
   }
 
   private async findOpenUpload(
@@ -160,10 +269,8 @@ export class VideosService {
     publicName: string,
   ): Promise<OpenUpload> {
     const video = await this.findOwnVideo(userId, publicName);
-    if (video.status !== VideoStatus.DRAFT || video.upload_id === null) {
-      throw new UploadNotOpenException();
-    }
-    return video as OpenUpload;
+    assertOpenUpload(video);
+    return video;
   }
 
   /** A video of someone else is reported as not found, so its existence is not revealed. */
@@ -219,6 +326,30 @@ export class VideosService {
     } catch (error) {
       this.logger.error(`Could not discard the upload of ${key}`, error);
     }
+  }
+}
+
+function assertOpenUpload(video: Video): asserts video is OpenUpload {
+  if (video.status !== VideoStatus.DRAFT || video.upload_id === null) {
+    throw new UploadNotOpenException();
+  }
+}
+
+function assertAllParts(video: Video, parts: UploadedPart[]): void {
+  const count = partCount(video);
+  if (parts.length < count) {
+    throw new UploadIncompleteException();
+  }
+  // Checking each part, and not only the sum, also catches parts cut in the
+  // wrong place, which the storage would refuse to join.
+  const lastPartSize = video.size_bytes - (count - 1) * video.part_size_bytes;
+  const matches = parts.every(
+    ({ partNumber, sizeBytes }) =>
+      sizeBytes ===
+      (partNumber === count ? lastPartSize : video.part_size_bytes),
+  );
+  if (!matches) {
+    throw new UploadSizeMismatchException();
   }
 }
 

@@ -1,16 +1,19 @@
+import { getQueueToken } from '@nestjs/bullmq';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import { ThrottlerStorage, ThrottlerStorageService } from '@nestjs/throttler';
+import type { Queue } from 'bullmq';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
 import { AppModule } from '../src/app.module';
 import { DomainExceptionFilter } from '../src/common/filters/domain-exception.filter';
 import { ValidationExceptionFilter } from '../src/common/filters/validation-exception.filter';
+import { QUEUES } from '../src/queue/queue.constants';
 import { StorageService } from '../src/storage/storage.service';
 import { cleanAllTables } from '../src/test/create-test-data-source';
-import { abortOpenUploads } from '../src/test/open-uploads';
+import { abortOpenUploads, cleanVideoStorage } from '../src/test/open-uploads';
 import { UsersService } from '../src/users/users.service';
 import { Video, VideoStatus } from '../src/videos/entities/video.entity';
 
@@ -21,6 +24,7 @@ describe('Video upload (e2e)', () => {
   let app: INestApplication<App>;
   let dataSource: DataSource;
   let storage: StorageService;
+  let queue: Queue;
   let throttlerStorage: ThrottlerStorageService;
   let token: string;
 
@@ -45,6 +49,9 @@ describe('Video upload (e2e)', () => {
 
     dataSource = moduleFixture.get(DataSource);
     storage = moduleFixture.get(StorageService, { strict: false });
+    queue = moduleFixture.get<Queue>(getQueueToken(QUEUES.VIDEO_PROCESSING), {
+      strict: false,
+    });
     throttlerStorage =
       moduleFixture.get<ThrottlerStorageService>(ThrottlerStorage);
   });
@@ -60,8 +67,9 @@ describe('Video upload (e2e)', () => {
   });
 
   afterEach(async () => {
-    await abortOpenUploads(dataSource, storage);
+    await cleanVideoStorage(dataSource, storage);
     await cleanAllTables(dataSource);
+    await queue.obliterate({ force: true });
   });
 
   async function createAccessToken(email: string): Promise<string> {
@@ -181,12 +189,15 @@ describe('Video upload (e2e)', () => {
         .set('Authorization', `Bearer ${accessToken}`);
     }
 
-    async function sendPart(partNumber: number): Promise<void> {
+    async function sendPart(
+      partNumber: number,
+      body: string | Uint8Array<ArrayBuffer> = 'content',
+    ): Promise<void> {
       const res = await call('post', '/part-urls')
         .send({ part_numbers: [partNumber] })
         .expect(200);
       const [{ url }] = (res.body as { parts: { url: string }[] }).parts;
-      const response = await fetch(url, { method: 'PUT', body: 'content' });
+      const response = await fetch(url, { method: 'PUT', body });
       expect(response.status).toBe(200);
     }
 
@@ -261,6 +272,95 @@ describe('Video upload (e2e)', () => {
         const res = await call('get', '').expect(410);
 
         expect(res.body).toMatchObject({ error: 'UPLOAD_EXPIRED' });
+      });
+    });
+
+    describe('POST /videos/:publicName/upload/complete', () => {
+      const firstPart = new Uint8Array(64 * MIB);
+      const lastPart = new Uint8Array(1000);
+
+      it('should ask to resume when a part is missing, and then complete', async () => {
+        await sendPart(1, firstPart);
+
+        const refused = await call('post', '/complete').expect(409);
+        expect(refused.body).toMatchObject({ error: 'UPLOAD_INCOMPLETE' });
+        const progress = await call('get', '').expect(200);
+        expect(progress.body).toMatchObject({ uploaded_parts: [1] });
+        expect(await queue.getJobCountByTypes('waiting')).toBe(0);
+
+        await sendPart(2, lastPart);
+        for (let i = 0; i < 2; i++) {
+          const res = await call('post', '/complete').expect(202);
+          expect(res.body).toEqual({
+            public_name: publicName,
+            status: 'processing',
+          });
+        }
+
+        const video = await dataSource
+          .getRepository(Video)
+          .findOneByOrFail({ public_name: publicName });
+        expect(await storage.getObjectSize(video.storage_key)).toBe(FILE_SIZE);
+        expect(await queue.getJobCountByTypes('waiting')).toBe(1);
+        expect((await queue.getJob(video.id))?.data).toEqual({
+          videoId: video.id,
+        });
+      });
+
+      it('should return 409 when the file has another size', async () => {
+        await sendPart(1);
+        await sendPart(2);
+
+        const res = await call('post', '/complete').expect(409);
+
+        expect(res.body).toMatchObject({ error: 'UPLOAD_SIZE_MISMATCH' });
+        expect(await queue.getJobCountByTypes('waiting')).toBe(0);
+      });
+
+      it('should free the slot of the completed video', async () => {
+        const small = await startUpload({ file_size: 7 }).expect(201);
+        await startUpload().expect(201);
+        await startUpload().expect(409);
+        publicName = (small.body as { public_name: string }).public_name;
+        await sendPart(1);
+
+        await call('post', '/complete').expect(202);
+
+        await startUpload().expect(201);
+      });
+
+      it.each([VideoStatus.READY, VideoStatus.FAILED])(
+        'should return 409 when the video is %s',
+        async (status) => {
+          await setStatus(status);
+
+          const res = await call('post', '/complete').expect(409);
+
+          expect(res.body).toMatchObject({ error: 'UPLOAD_NOT_OPEN' });
+          await setStatus(VideoStatus.DRAFT); // lets the cleanup find it
+        },
+      );
+
+      it('should return 410 when the storage has dropped the upload', async () => {
+        await abortOpenUploads(dataSource, storage);
+
+        const res = await call('post', '/complete').expect(410);
+
+        expect(res.body).toMatchObject({ error: 'UPLOAD_EXPIRED' });
+      });
+
+      it('should return 404 for the video of someone else', async () => {
+        const otherToken = await createAccessToken('joao@example.com');
+
+        const res = await call('post', '/complete', otherToken).expect(404);
+
+        expect(res.body).toMatchObject({ error: 'VIDEO_NOT_FOUND' });
+      });
+
+      it('should return 401 without a token', async () => {
+        await request(app.getHttpServer())
+          .post(`/videos/${publicName}/upload/complete`)
+          .expect(401);
       });
     });
 

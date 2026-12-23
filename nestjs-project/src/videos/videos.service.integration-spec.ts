@@ -1,19 +1,25 @@
+import { getQueueToken } from '@nestjs/bullmq';
+import { Logger } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import type { Queue } from 'bullmq';
 import { DataSource } from 'typeorm';
 import { RefreshToken } from '../auth/entities/refresh-token.entity';
 import { VerificationToken } from '../auth/entities/verification-token.entity';
 import { Channel } from '../channels/entities/channel.entity';
 import { UploadExpiredException } from '../common/exceptions/domain.exception';
+import queueConfig from '../config/queue.config';
 import storageConfig from '../config/storage.config';
 import videosConfig from '../config/videos.config';
+import { QUEUES } from '../queue/queue.constants';
 import { StorageService } from '../storage/storage.service';
 import {
   cleanAllTables,
   createTestDataSource,
 } from '../test/create-test-data-source';
-import { abortOpenUploads } from '../test/open-uploads';
+import { cleanVideoStorage } from '../test/open-uploads';
+import { startRedisProxy } from '../test/redis-proxy';
 import { User } from '../users/entities/user.entity';
 import { Video, VideoStatus } from './entities/video.entity';
 import { VideosModule } from './videos.module';
@@ -21,27 +27,40 @@ import { VideosService } from './videos.service';
 
 const ALL_ENTITIES = [User, Channel, Video, RefreshToken, VerificationToken];
 
+async function createModule(
+  redis: { host?: string; port?: number } = {},
+): Promise<TestingModule> {
+  const module = await Test.createTestingModule({
+    imports: [
+      ConfigModule.forRoot({
+        isGlobal: true,
+        load: [queueConfig, storageConfig, videosConfig],
+      }),
+      TypeOrmModule.forRoot(createTestDataSource(ALL_ENTITIES).options),
+      VideosModule,
+    ],
+  })
+    .overrideProvider(queueConfig.KEY)
+    .useValue({ ...queueConfig(), ...redis })
+    .compile();
+  return module.init();
+}
+
 describe('VideosService (integration)', () => {
   let module: TestingModule;
   let service: VideosService;
   let storage: StorageService;
+  let queue: Queue;
   let dataSource: DataSource;
   let channel: Channel;
 
   beforeAll(async () => {
-    module = await Test.createTestingModule({
-      imports: [
-        ConfigModule.forRoot({
-          isGlobal: true,
-          load: [storageConfig, videosConfig],
-        }),
-        TypeOrmModule.forRoot(createTestDataSource(ALL_ENTITIES).options),
-        VideosModule,
-      ],
-    }).compile();
-    await module.init();
+    module = await createModule();
     service = module.get(VideosService);
     storage = module.get(StorageService, { strict: false });
+    queue = module.get<Queue>(getQueueToken(QUEUES.VIDEO_PROCESSING), {
+      strict: false,
+    });
     dataSource = module.get(DataSource);
   });
 
@@ -50,6 +69,7 @@ describe('VideosService (integration)', () => {
   });
 
   beforeEach(async () => {
+    await queue.obliterate({ force: true });
     await cleanAllTables(dataSource);
     const user = await dataSource
       .getRepository(User)
@@ -61,8 +81,9 @@ describe('VideosService (integration)', () => {
 
   afterEach(async () => {
     jest.restoreAllMocks();
-    await abortOpenUploads(dataSource, storage);
+    await cleanVideoStorage(dataSource, storage);
     await cleanAllTables(dataSource);
+    await queue.obliterate({ force: true });
   });
 
   it('should save the draft and open its upload in the storage', async () => {
@@ -144,5 +165,161 @@ describe('VideosService (integration)', () => {
         { status: VideoStatus.PROCESSING },
       );
     await expect(start()).resolves.toBeDefined();
+  });
+
+  describe('completing an upload', () => {
+    let video: Video;
+
+    beforeEach(async () => {
+      const { public_name } = await service.startUpload(channel.user_id, {
+        file_name: 'video.mp4',
+        file_size: 1000,
+        mime_type: 'video/mp4',
+      });
+      const { parts } = await service.signParts(
+        channel.user_id,
+        public_name,
+        [1],
+      );
+      await fetch(parts[0].url, { method: 'PUT', body: 'a'.repeat(1000) });
+      video = await findVideo(public_name);
+    });
+
+    function findVideo(publicName: string): Promise<Video> {
+      return dataSource
+        .getRepository(Video)
+        .createQueryBuilder('video')
+        .addSelect('video.upload_id')
+        .where('video.public_name = :publicName', { publicName })
+        .getOneOrFail();
+    }
+
+    const complete = (target = service) =>
+      target.completeUpload(channel.user_id, video.public_name);
+
+    it('should store the file, change the status and publish the job', async () => {
+      await complete();
+
+      expect(await findVideo(video.public_name)).toMatchObject({
+        status: VideoStatus.PROCESSING,
+        upload_id: null,
+      });
+      expect(await storage.getObjectSize(video.storage_key)).toBe(1000);
+      expect(await queue.getJob(video.id)).toBeDefined();
+    });
+
+    it('should accept simultaneous calls and leave a single job', async () => {
+      const responses = await Promise.all(
+        Array.from({ length: 5 }, () => complete()),
+      );
+
+      expect(responses.map(({ status }) => status)).toEqual(
+        Array(5).fill(VideoStatus.PROCESSING),
+      );
+      expect(await queue.getJobCountByTypes('waiting')).toBe(1);
+      expect((await findVideo(video.public_name)).status).toBe(
+        VideoStatus.PROCESSING,
+      );
+    });
+
+    it('should go on after a crash between joining and saving', async () => {
+      const parts = await storage.listParts(
+        video.storage_key,
+        video.upload_id!,
+      );
+      await storage.completeUpload(video.storage_key, video.upload_id!, parts);
+
+      await complete();
+
+      expect(await queue.getJob(video.id)).toBeDefined();
+    });
+
+    it('should never process a video whose file was cancelled', async () => {
+      for (let round = 0; round < 10; round++) {
+        await Promise.allSettled([
+          complete(),
+          service.cancelUpload(channel.user_id, video.public_name),
+        ]);
+
+        const saved = await dataSource
+          .getRepository(Video)
+          .findOneBy({ id: video.id });
+        const size = await storage.getObjectSize(video.storage_key);
+        // Either completed, with its file, or cancelled, with nothing left.
+        expect([saved?.status, size]).toEqual(
+          saved ? [VideoStatus.PROCESSING, 1000] : [undefined, null],
+        );
+
+        await cleanVideoStorage(dataSource, storage);
+        await dataSource.getRepository(Video).delete({ id: video.id });
+        const next = await service.startUpload(channel.user_id, {
+          file_name: 'video.mp4',
+          file_size: 1000,
+          mime_type: 'video/mp4',
+        });
+        const { parts } = await service.signParts(
+          channel.user_id,
+          next.public_name,
+          [1],
+        );
+        await fetch(parts[0].url, { method: 'PUT', body: 'a'.repeat(1000) });
+        video = await findVideo(next.public_name);
+      }
+    });
+
+    it('should keep the draft when it cannot be cancelled in the storage', async () => {
+      jest
+        .spyOn(storage, 'abortUpload')
+        .mockRejectedValueOnce(new Error('storage is down'));
+
+      await expect(
+        service.cancelUpload(channel.user_id, video.public_name),
+      ).rejects.toThrow('storage is down');
+
+      expect((await findVideo(video.public_name)).status).toBe(
+        VideoStatus.DRAFT,
+      );
+    });
+
+    it('should complete without a new upload once Redis is back', async () => {
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+      // BullMQ prints connection errors that nobody listens to.
+      jest.spyOn(console, 'error').mockImplementation(() => {});
+      const proxy = await startRedisProxy();
+      const proxied = await createModule({
+        host: '127.0.0.1',
+        port: proxy.port,
+      });
+      try {
+        const proxiedService = proxied.get(VideosService);
+        await proxy.stop();
+
+        await expect(complete(proxiedService)).rejects.toMatchObject({
+          errorCode: 'PROCESSING_UNAVAILABLE',
+        });
+        expect(await findVideo(video.public_name)).toMatchObject({
+          status: VideoStatus.DRAFT,
+          upload_id: video.upload_id,
+        });
+
+        await proxy.start();
+        const { client } = proxied.get<Queue>(
+          getQueueToken(QUEUES.VIDEO_PROCESSING),
+          { strict: false },
+        ).backend;
+        while ((await client).status !== 'ready') {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        await complete(proxiedService);
+
+        expect(await queue.getJob(video.id)).toBeDefined();
+        expect((await findVideo(video.public_name)).status).toBe(
+          VideoStatus.PROCESSING,
+        );
+      } finally {
+        await proxied.close();
+        await proxy.stop();
+      }
+    }, 20000);
   });
 });

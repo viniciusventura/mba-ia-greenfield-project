@@ -3,7 +3,19 @@ import { UploadExpiredException } from '../common/exceptions/domain.exception';
 import { StorageService } from '../storage/storage.service';
 import { Video, VideoStatus } from '../videos/entities/video.entity';
 
-/** Discards what the drafts of a test left in the storage. Call before cleaning the tables. */
+/** Discards everything the videos of a test left in the storage. Call before cleaning the tables. */
+export async function cleanVideoStorage(
+  dataSource: DataSource,
+  storageService: StorageService,
+): Promise<void> {
+  await abortOpenUploads(dataSource, storageService);
+  const videos = await dataSource.getRepository(Video).find();
+  await Promise.all(
+    videos.map((video) => storageService.deleteObject(video.storage_key)),
+  );
+}
+
+/** Discards what the drafts of a test left open in the storage. */
 export async function abortOpenUploads(
   dataSource: DataSource,
   storageService: StorageService,
