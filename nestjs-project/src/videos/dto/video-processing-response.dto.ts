@@ -1,7 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { VideoStatus } from '../entities/video.entity';
 
-export class CompleteUploadResponseDto {
+export class VideoProcessingResponseDto {
   @ApiProperty({ example: 'PyuMHnpNTpucVQ0fanuMnQ' })
   public_name: string;
 

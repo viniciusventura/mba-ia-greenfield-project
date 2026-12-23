@@ -20,7 +20,7 @@ import type { JwtPayload } from '../auth/auth.types';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { ApiErrorEnvelope } from '../common/openapi/api-error-envelope.dto';
 import videosConfig from '../config/videos.config';
-import { CompleteUploadResponseDto } from './dto/complete-upload-response.dto';
+import { VideoProcessingResponseDto } from './dto/video-processing-response.dto';
 import { SignPartsResponseDto } from './dto/sign-parts-response.dto';
 import { SignPartsDto } from './dto/sign-parts.dto';
 import { StartUploadResponseDto } from './dto/start-upload-response.dto';
@@ -206,7 +206,7 @@ export class VideosController {
   @ApiResponse({
     status: 202,
     description: 'File received, processing requested',
-    type: CompleteUploadResponseDto,
+    type: VideoProcessingResponseDto,
   })
   @ApiResponse({
     status: 401,
@@ -238,8 +238,48 @@ export class VideosController {
   async completeUpload(
     @CurrentUser() user: JwtPayload,
     @Param('publicName') publicName: string,
-  ): Promise<CompleteUploadResponseDto> {
+  ): Promise<VideoProcessingResponseDto> {
     return this.videosService.completeUpload(user.sub, publicName);
+  }
+
+  @Post(':publicName/retry')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @ApiOperation({
+    summary: 'Process a failed video again',
+    description:
+      'Only for videos whose failure has can_retry true. The file is not sent again.',
+  })
+  @ApiResponse({
+    status: 202,
+    description: 'Processing requested',
+    type: VideoProcessingResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'The video does not exist or belongs to someone else',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'The video has not failed, or the problem is in the file',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 503,
+    description:
+      'The processing is temporarily unavailable; the video stays as failed',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  async retryProcessing(
+    @CurrentUser() user: JwtPayload,
+    @Param('publicName') publicName: string,
+  ): Promise<VideoProcessingResponseDto> {
+    return this.videosService.retryProcessing(user.sub, publicName);
   }
 
   @Delete(':publicName/upload')

@@ -237,4 +237,125 @@ describe('Videos (e2e)', () => {
         .expect(401);
     });
   });
+
+  describe('POST /videos/:publicName/retry', () => {
+    const failure = {
+      status: VideoStatus.FAILED,
+      failure_type: VideoFailureType.SYSTEM,
+      failure_reason: 'Processing failed due to an internal error',
+    };
+
+    function retry(
+      publicName: string,
+      accessToken = token,
+      target = app,
+    ): request.Test {
+      return request(target.getHttpServer())
+        .post(`/videos/${publicName}/retry`)
+        .set('Authorization', `Bearer ${accessToken}`);
+    }
+
+    const find = (id: string) =>
+      dataSource.getRepository(Video).findOneByOrFail({ id });
+
+    it('should ask for the processing again, without the old failure', async () => {
+      const video = await givenVideo(failure);
+
+      const res = await retry(video.public_name).expect(202);
+
+      expect(res.body).toEqual({
+        public_name: video.public_name,
+        status: 'processing',
+      });
+      expect(await find(video.id)).toMatchObject({
+        status: VideoStatus.PROCESSING,
+        failure_type: null,
+        failure_reason: null,
+      });
+      expect(await queue.getJobCountByTypes('waiting')).toBe(1);
+    });
+
+    it('should accept only one of two simultaneous calls', async () => {
+      const video = await givenVideo(failure);
+
+      const responses = await Promise.all([
+        retry(video.public_name),
+        retry(video.public_name),
+      ]);
+
+      expect(responses.map(({ status }) => status).sort()).toEqual([202, 409]);
+      expect(await queue.getJobCountByTypes('waiting')).toBe(1);
+    });
+
+    it('should return 409 when the problem is in the file', async () => {
+      const video = await givenVideo({
+        ...failure,
+        failure_type: VideoFailureType.FILE,
+      });
+
+      const res = await retry(video.public_name).expect(409);
+
+      expect(res.body).toMatchObject({ error: 'VIDEO_NOT_RETRYABLE' });
+    });
+
+    it.each([VideoStatus.DRAFT, VideoStatus.PROCESSING, VideoStatus.READY])(
+      'should return 409 when the video is %s',
+      async (status) => {
+        const video = await givenVideo({ status });
+
+        const res = await retry(video.public_name).expect(409);
+
+        expect(res.body).toEqual({
+          statusCode: 409,
+          error: 'VIDEO_NOT_FAILED',
+          message:
+            'This video has not failed, so there is nothing to try again',
+        });
+      },
+    );
+
+    it('should return 503 and keep the failure while the queue is down', async () => {
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+      // BullMQ prints connection errors that nobody listens to.
+      jest.spyOn(console, 'error').mockImplementation(() => {});
+      const video = await givenVideo(failure);
+      const proxy = await startRedisProxy();
+      const offlineApp = await createApp({
+        host: '127.0.0.1',
+        port: proxy.port,
+      });
+      try {
+        await proxy.stop();
+
+        const res = await retry(video.public_name, token, offlineApp).expect(
+          503,
+        );
+
+        expect(res.body).toMatchObject({ error: 'PROCESSING_UNAVAILABLE' });
+        expect(await find(video.id)).toMatchObject(failure);
+      } finally {
+        await proxy.start();
+        await waitForQueues(offlineApp);
+        await offlineApp.close();
+        await proxy.stop();
+      }
+    }, 20000);
+
+    it('should return 404 for the video of someone else', async () => {
+      const video = await givenVideo(failure);
+      const other = await createUser('joao@example.com');
+
+      const res = await retry(video.public_name, other.token).expect(404);
+
+      expect(res.body).toMatchObject({ error: 'VIDEO_NOT_FOUND' });
+    });
+
+    it('should return 401 without a token', async () => {
+      const video = await givenVideo(failure);
+
+      await request(app.getHttpServer())
+        .post(`/videos/${video.public_name}/retry`)
+        .expect(401);
+    });
+  });
 });

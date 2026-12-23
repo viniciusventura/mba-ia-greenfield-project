@@ -13,14 +13,16 @@ import {
   UploadLimitReachedException,
   UploadNotOpenException,
   UploadSizeMismatchException,
+  VideoNotFailedException,
   VideoNotFoundException,
+  VideoNotRetryableException,
   VideoTooLargeException,
 } from '../common/exceptions/domain.exception';
 import videosConfig from '../config/videos.config';
 import { VideoQueueService } from '../queue/video-queue.service';
 import { StorageService, type UploadedPart } from '../storage/storage.service';
 import { DraftRemovalService } from './draft-removal.service';
-import type { CompleteUploadResponseDto } from './dto/complete-upload-response.dto';
+import type { VideoProcessingResponseDto } from './dto/video-processing-response.dto';
 import type { StartUploadResponseDto } from './dto/start-upload-response.dto';
 import type { StartUploadDto } from './dto/start-upload.dto';
 import type { SignPartsResponseDto } from './dto/sign-parts-response.dto';
@@ -151,7 +153,7 @@ export class VideosService {
   async completeUpload(
     userId: string,
     publicName: string,
-  ): Promise<CompleteUploadResponseDto> {
+  ): Promise<VideoProcessingResponseDto> {
     const video = await this.findOwnVideo(userId, publicName);
 
     if (video.status === VideoStatus.PROCESSING) {
@@ -162,8 +164,45 @@ export class VideosService {
       if (!(await this.markAsProcessing(video))) {
         return this.completeAfterChange(userId, publicName, video.storage_key);
       }
-      await this.publishOrReopen(video);
+      // Without a job, back to draft, so the completion can be repeated.
+      await this.publishOrRestore(video.id, {
+        status: VideoStatus.DRAFT,
+        upload_id: video.upload_id,
+      });
     }
+    return { public_name: video.public_name, status: VideoStatus.PROCESSING };
+  }
+
+  /** Processes again a video that failed because of us; the file is already here. */
+  async retryProcessing(
+    userId: string,
+    publicName: string,
+  ): Promise<VideoProcessingResponseDto> {
+    const video = await this.findOwnVideo(userId, publicName);
+    if (video.status !== VideoStatus.FAILED) {
+      throw new VideoNotFailedException();
+    }
+    if (video.failure_type !== VideoFailureType.SYSTEM) {
+      throw new VideoNotRetryableException();
+    }
+
+    const { affected } = await this.videoRepository.update(
+      { id: video.id, status: VideoStatus.FAILED },
+      {
+        status: VideoStatus.PROCESSING,
+        failure_type: null,
+        failure_reason: null,
+      },
+    );
+    if (!affected) {
+      // Another call got here first.
+      throw new VideoNotFailedException();
+    }
+    await this.publishOrRestore(video.id, {
+      status: VideoStatus.FAILED,
+      failure_type: video.failure_type,
+      failure_reason: video.failure_reason,
+    });
     return { public_name: video.public_name, status: VideoStatus.PROCESSING };
   }
 
@@ -234,7 +273,7 @@ export class VideosService {
     userId: string,
     publicName: string,
     storageKey: string,
-  ): Promise<CompleteUploadResponseDto> {
+  ): Promise<VideoProcessingResponseDto> {
     try {
       return await this.completeUpload(userId, publicName);
     } catch (error) {
@@ -305,14 +344,19 @@ export class VideosService {
     return affected === 1;
   }
 
-  /** Without a job, the video goes back to draft so the completion can be repeated. */
-  private async publishOrReopen(video: OpenUpload): Promise<void> {
+  /** Publishes the job or, without the queue, takes the video back to where it was. */
+  private async publishOrRestore(
+    videoId: string,
+    previous: Partial<
+      Pick<Video, 'status' | 'upload_id' | 'failure_type' | 'failure_reason'>
+    >,
+  ): Promise<void> {
     try {
-      await this.videoQueueService.publish(video.id);
+      await this.videoQueueService.publish(videoId);
     } catch (error) {
       await this.videoRepository.update(
-        { id: video.id, status: VideoStatus.PROCESSING },
-        { status: VideoStatus.DRAFT, upload_id: video.upload_id },
+        { id: videoId, status: VideoStatus.PROCESSING },
+        previous,
       );
       throw error;
     }

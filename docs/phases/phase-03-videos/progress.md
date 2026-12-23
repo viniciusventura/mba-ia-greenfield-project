@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 12/16 completed
+**SIs:** 13/16 completed
 
 ### SI-03.1 — Preparar storage, fila e configuração
 - **Status:** completed
@@ -126,9 +126,13 @@
   - Conferido no container: com 3 envios abertos, o 4º é recusado; após o expurgo de 2 vencidos, é aceito.
 
 ### SI-03.13 — Tentar de novo sem reenviar
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 376/376 passing (unit e integração), 123/123 e2e; 7 testes novos em `src/videos` e 9 em `test/videos.e2e-spec.ts`
+- **Observations:**
+  - Código novo `VIDEO_NOT_FAILED`, incluído no plano com o ok do responsável: a mensagem de `VIDEO_NOT_RETRYABLE` culpa o arquivo, o que seria falso para um vídeo pronto ou em processamento.
+  - Duas chamadas ao mesmo tempo: só uma é aceita, e há um só job.
+  - A volta ao estado anterior quando a fila não aceita o job é a mesma da conclusão do envio (`publishOrRestore`).
+  - Conferido no container: com o MinIO parado durante o processamento, o vídeo falhou após 3 tentativas (cerca de 1 minuto); com ele de volta, a nova tentativa chegou a `ready` sem novo envio.
 
 ### SI-03.14 — Assistir e baixar
 - **Status:** pending

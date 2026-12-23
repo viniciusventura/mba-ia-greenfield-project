@@ -412,7 +412,7 @@ Entregar no backend o upload de vídeos de até 10GB direto ao storage, com pré
 
 **Technical actions:**
 
-1. Implementar em `VideosService` a nova tentativa: aceitar só `failed` com `failure_type = 'system'`, senão `VIDEO_NOT_RETRYABLE` (per `phase-03-videos/TD-11`)
+1. Implementar em `VideosService` a nova tentativa: aceitar só `failed` com `failure_type = 'system'`; com falha do arquivo, `VIDEO_NOT_RETRYABLE`, e fora de `failed`, `VIDEO_NOT_FAILED` (per `phase-03-videos/TD-11`)
 2. Voltar a `processing` limpando o motivo da falha, conferindo o estado anterior no `UPDATE`, e publicar o job; se a publicação falhar, restaurar `failed` com o motivo original
 3. Expor a rota com OpenAPI
 
@@ -429,7 +429,7 @@ Entregar no backend o upload de vídeos de até 10GB direto ao storage, com pré
 
 - `POST /videos/:publicName/retry` em um vídeo com falha do sistema retorna `202` com status `processing`, e o vídeo chega a `ready` sem novo envio
 - Em um vídeo com falha do arquivo, retorna `409` com `VIDEO_NOT_RETRYABLE`
-- Em um vídeo em `ready`, `processing` ou `draft`, retorna `409` com `VIDEO_NOT_RETRYABLE`
+- Em um vídeo em `ready`, `processing` ou `draft`, retorna `409` com `VIDEO_NOT_FAILED`
 - Com a fila fora do ar, retorna `503` com `PROCESSING_UNAVAILABLE`, e o vídeo continua em `failed` com o motivo original
 
 ---
@@ -724,7 +724,8 @@ Processa de novo um vídeo em `failed`, sem novo envio.
 - status: `processing`
 
 **Error responses:**
-- 409 VIDEO_NOT_RETRYABLE: quando o vídeo não está em `failed`, ou a falha foi do arquivo
+- 409 VIDEO_NOT_RETRYABLE: quando a falha foi do arquivo
+- 409 VIDEO_NOT_FAILED: quando o vídeo não está em `failed`
 - 503 PROCESSING_UNAVAILABLE: quando a fila não aceita o job; o vídeo volta a `failed`
 - 404 VIDEO_NOT_FOUND: quando o vídeo não existe ou pertence a outra pessoa
 - 401: quando o token de acesso falta ou é inválido
@@ -816,7 +817,8 @@ Formato herdado de `phase-02-auth/TD-07`: `{ statusCode, error, message }`.
 | STORAGE_UNAVAILABLE | 503 | Video storage is temporarily unavailable. Please try again in a few minutes | O storage não responde a tempo | Não conseguimos acessar os vídeos agora, por uma instabilidade nossa. Tente de novo em alguns minutos. |
 | PROCESSING_UNAVAILABLE | 503 | The file was received, but processing is temporarily unavailable. Please try again in a few minutes | A fila não aceitou o job | Seu vídeo chegou inteiro, mas não conseguimos processá-lo agora. Tente de novo em alguns minutos; não é preciso reenviar. |
 | VIDEO_NOT_READY | 409 | This video is not ready yet | Assistir ou baixar antes de `ready` | Este vídeo ainda não está pronto. |
-| VIDEO_NOT_RETRYABLE | 409 | This video cannot be processed again because the problem is in the file. Please upload another file | Nova tentativa com falha do arquivo, ou fora de `failed` | Não adianta tentar de novo, porque o problema está no arquivo. Envie outro. |
+| VIDEO_NOT_RETRYABLE | 409 | This video cannot be processed again because the problem is in the file. Please upload another file | Nova tentativa com falha do arquivo | Não adianta tentar de novo, porque o problema está no arquivo. Envie outro. |
+| VIDEO_NOT_FAILED | 409 | This video has not failed, so there is nothing to try again | Nova tentativa com o vídeo fora de `failed` | Este vídeo não falhou, então não há o que tentar de novo. |
 
 **Motivos de falha no processamento** (`failure.reason`, com o vídeo em `failed`):
 

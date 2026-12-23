@@ -158,3 +158,13 @@ export class VideoNotRetryableException extends DomainException {
     );
   }
 }
+
+export class VideoNotFailedException extends DomainException {
+  constructor() {
+    super(
+      'VIDEO_NOT_FAILED',
+      409,
+      'This video has not failed, so there is nothing to try again',
+    );
+  }
+}

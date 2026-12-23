@@ -11,7 +11,9 @@ import {
   UploadLimitReachedException,
   UploadNotOpenException,
   UploadSizeMismatchException,
+  VideoNotFailedException,
   VideoNotFoundException,
+  VideoNotRetryableException,
   VideoTooLargeException,
 } from '../common/exceptions/domain.exception';
 import videosConfig from '../config/videos.config';
@@ -533,6 +535,79 @@ describe('VideosService', () => {
           'video-1/videos/original',
         );
         expect(queue.publish).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('retryProcessing', () => {
+      const retry = () => service.retryProcessing('user-1', PUBLIC_NAME);
+      const failure = {
+        status: VideoStatus.FAILED,
+        failure_type: VideoFailureType.SYSTEM,
+        failure_reason: 'The reason',
+      };
+
+      beforeEach(() => {
+        givenVideo({ ...failure, public_name: PUBLIC_NAME, upload_id: null });
+      });
+
+      it('should clear the failure, and only then publish', async () => {
+        await expect(retry()).resolves.toEqual({
+          public_name: PUBLIC_NAME,
+          status: VideoStatus.PROCESSING,
+        });
+
+        expect(videoRepository.update).toHaveBeenCalledTimes(1);
+        expect(videoRepository.update).toHaveBeenCalledWith(
+          { id: 'video-1', status: VideoStatus.FAILED },
+          {
+            status: VideoStatus.PROCESSING,
+            failure_type: null,
+            failure_reason: null,
+          },
+        );
+        expect(queue.publish.mock.invocationCallOrder[0]).toBeGreaterThan(
+          videoRepository.update.mock.invocationCallOrder[0],
+        );
+      });
+
+      it('should refuse when the problem is in the file', async () => {
+        givenVideo({ ...failure, failure_type: VideoFailureType.FILE });
+
+        await expect(retry()).rejects.toThrow(VideoNotRetryableException);
+
+        expect(videoRepository.update).not.toHaveBeenCalled();
+        expect(queue.publish).not.toHaveBeenCalled();
+      });
+
+      it.each([VideoStatus.DRAFT, VideoStatus.PROCESSING, VideoStatus.READY])(
+        'should refuse when the video is %s',
+        async (status) => {
+          givenVideo({ status });
+
+          await expect(retry()).rejects.toThrow(VideoNotFailedException);
+
+          expect(videoRepository.update).not.toHaveBeenCalled();
+          expect(queue.publish).not.toHaveBeenCalled();
+        },
+      );
+
+      it('should not publish when another call got there first', async () => {
+        videoRepository.update.mockResolvedValue({ affected: 0 });
+
+        await expect(retry()).rejects.toThrow(VideoNotFailedException);
+
+        expect(queue.publish).not.toHaveBeenCalled();
+      });
+
+      it('should restore the original failure when the queue is down', async () => {
+        queue.publish.mockRejectedValue(new ProcessingUnavailableException());
+
+        await expect(retry()).rejects.toThrow(ProcessingUnavailableException);
+
+        expect(videoRepository.update).toHaveBeenLastCalledWith(
+          { id: 'video-1', status: VideoStatus.PROCESSING },
+          failure,
+        );
       });
     });
   });
