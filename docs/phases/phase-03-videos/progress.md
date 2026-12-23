@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 4/16 completed
+**SIs:** 5/16 completed
 
 ### SI-03.1 — Preparar storage, fila e configuração
 - **Status:** completed
@@ -36,9 +36,13 @@
   - O `QueueModule` ainda não é importado pela aplicação; entra no SI-03.7, seu primeiro uso.
 
 ### SI-03.5 — Iniciar o envio do vídeo
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 212/212 passing (unit e integração), 68/68 e2e; 24 testes novos em src/videos e 16 em test/videos-upload.e2e-spec.ts
+- **Observations:**
+  - A trava na linha do canal foi conferida pelo avesso: sem ela, o teste dos 5 pedidos simultâneos falha.
+  - O envio é aberto no storage dentro da transação, depois da contagem: um pedido recusado pelo limite não chega ao storage. Se a gravação falhar, o envio é cancelado.
+  - O limite de 60 chamadas por minuto vale por rota e por endereço IP, como o limite já existente.
+  - Conferido na aplicação em execução, do cadastro ao início do envio, com o Swagger ligado.
 
 ### SI-03.6 — Enviar, retomar e cancelar
 - **Status:** pending

@@ -68,3 +68,83 @@ export class ProcessingUnavailableException extends DomainException {
     );
   }
 }
+
+export class VideoNotFoundException extends DomainException {
+  constructor() {
+    super('VIDEO_NOT_FOUND', 404, 'Video not found');
+  }
+}
+
+export class UnsupportedVideoFormatException extends DomainException {
+  constructor() {
+    super(
+      'UNSUPPORTED_VIDEO_FORMAT',
+      415,
+      'Unsupported format. Please upload an MP4 or WebM video',
+    );
+  }
+}
+
+export class VideoTooLargeException extends DomainException {
+  constructor() {
+    super(
+      'VIDEO_TOO_LARGE',
+      413,
+      'Video is too large. The maximum size is 10GB',
+    );
+  }
+}
+
+export class UploadLimitReachedException extends DomainException {
+  constructor() {
+    super('UPLOAD_LIMIT_REACHED', 409, 'Upload limit reached, please wait');
+  }
+}
+
+export class UploadNotOpenException extends DomainException {
+  constructor() {
+    super('UPLOAD_NOT_OPEN', 409, 'This upload has already been completed');
+  }
+}
+
+export class InvalidPartNumberException extends DomainException {
+  constructor() {
+    super('INVALID_PART_NUMBER', 400, 'Part number is out of range');
+  }
+}
+
+export class UploadIncompleteException extends DomainException {
+  constructor() {
+    super(
+      'UPLOAD_INCOMPLETE',
+      409,
+      'Upload could not be completed because some of the file did not arrive. Resume the upload to send the rest',
+    );
+  }
+}
+
+export class UploadSizeMismatchException extends DomainException {
+  constructor() {
+    super(
+      'UPLOAD_SIZE_MISMATCH',
+      409,
+      'The uploaded file is different from the one selected at the start. Please start again',
+    );
+  }
+}
+
+export class VideoNotReadyException extends DomainException {
+  constructor() {
+    super('VIDEO_NOT_READY', 409, 'This video is not ready yet');
+  }
+}
+
+export class VideoNotRetryableException extends DomainException {
+  constructor() {
+    super(
+      'VIDEO_NOT_RETRYABLE',
+      409,
+      'This video cannot be processed again because the problem is in the file. Please upload another file',
+    );
+  }
+}
