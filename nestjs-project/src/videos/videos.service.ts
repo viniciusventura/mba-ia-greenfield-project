@@ -23,7 +23,7 @@ import type { StartUploadDto } from './dto/start-upload.dto';
 import type { SignPartsResponseDto } from './dto/sign-parts-response.dto';
 import type { UploadProgressResponseDto } from './dto/upload-progress-response.dto';
 import { Video, VideoStatus } from './entities/video.entity';
-import { toPublicName } from './public-name.util';
+import { isPublicName, toPublicName } from './public-name.util';
 import { ACCEPTED_MIME_TYPES } from './videos.constants';
 
 type OpenUpload = Video & { upload_id: string };
@@ -131,14 +131,10 @@ export class VideosService {
     publicName: string,
   ): Promise<UploadProgressResponseDto> {
     const video = await this.findOpenUpload(userId, publicName);
-    const parts = await this.storageService.listParts(
-      video.storage_key,
-      video.upload_id,
-    );
     return {
       part_size: video.part_size_bytes,
       part_count: partCount(video),
-      uploaded_parts: parts.map((part) => part.partNumber),
+      uploaded_parts: await this.findUploadedParts(video),
     };
   }
 
@@ -200,6 +196,22 @@ export class VideosService {
     }
   }
 
+  private async findUploadedParts(video: OpenUpload): Promise<number[]> {
+    try {
+      const parts = await this.storageService.listParts(
+        video.storage_key,
+        video.upload_id,
+      );
+      return parts.map((part) => part.partNumber);
+    } catch (error) {
+      if (!(await this.wasAlreadyJoined(video, error))) {
+        throw error;
+      }
+      // Nothing is left to send: the client only has to complete it again.
+      return Array.from({ length: partCount(video) }, (_, index) => index + 1);
+    }
+  }
+
   private async joinParts(video: OpenUpload): Promise<void> {
     try {
       const parts = await this.storageService.listParts(
@@ -213,16 +225,24 @@ export class VideosService {
         parts,
       );
     } catch (error) {
-      if (!(error instanceof UploadExpiredException)) {
-        throw error;
-      }
-      // The storage also forgets the upload once the parts are joined, so the
-      // final file tells an earlier completion from an expired upload.
-      const size = await this.storageService.getObjectSize(video.storage_key);
-      if (size === null) {
+      if (!(await this.wasAlreadyJoined(video, error))) {
         throw error;
       }
     }
+  }
+
+  /**
+   * The storage also forgets the upload once the parts are joined, so the final
+   * file tells an earlier completion from an expired upload.
+   */
+  private async wasAlreadyJoined(
+    video: OpenUpload,
+    error: unknown,
+  ): Promise<boolean> {
+    return (
+      error instanceof UploadExpiredException &&
+      (await this.storageService.getObjectSize(video.storage_key)) !== null
+    );
   }
 
   /** Returns false when the video is no longer a draft. */
@@ -278,6 +298,9 @@ export class VideosService {
     userId: string,
     publicName: string,
   ): Promise<Video> {
+    if (!isPublicName(publicName)) {
+      throw new VideoNotFoundException();
+    }
     const video = await this.dataSource
       .getRepository(Video)
       .createQueryBuilder('video')

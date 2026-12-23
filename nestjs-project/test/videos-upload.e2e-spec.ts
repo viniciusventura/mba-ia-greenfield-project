@@ -1,5 +1,5 @@
 import { getQueueToken } from '@nestjs/bullmq';
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication, Logger, ValidationPipe } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import { ThrottlerStorage, ThrottlerStorageService } from '@nestjs/throttler';
@@ -10,15 +10,42 @@ import { DataSource } from 'typeorm';
 import { AppModule } from '../src/app.module';
 import { DomainExceptionFilter } from '../src/common/filters/domain-exception.filter';
 import { ValidationExceptionFilter } from '../src/common/filters/validation-exception.filter';
+import queueConfig from '../src/config/queue.config';
 import { QUEUES } from '../src/queue/queue.constants';
 import { StorageService } from '../src/storage/storage.service';
 import { cleanAllTables } from '../src/test/create-test-data-source';
 import { abortOpenUploads, cleanVideoStorage } from '../src/test/open-uploads';
+import { startRedisProxy } from '../src/test/redis-proxy';
 import { UsersService } from '../src/users/users.service';
 import { Video, VideoStatus } from '../src/videos/entities/video.entity';
 
 const MIB = 1024 * 1024;
 const TEN_GIB = 10 * 1024 * MIB;
+
+async function createApp(
+  redis: { host?: string; port?: number } = {},
+): Promise<INestApplication<App>> {
+  const moduleFixture = await Test.createTestingModule({
+    imports: [AppModule],
+  })
+    .overrideProvider(queueConfig.KEY)
+    .useValue({ ...queueConfig(), ...redis })
+    .compile();
+
+  const app = moduleFixture.createNestApplication<INestApplication<App>>();
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+    }),
+  );
+  app.useGlobalFilters(
+    new DomainExceptionFilter(),
+    new ValidationExceptionFilter(),
+  );
+  return app.init();
+}
 
 describe('Video upload (e2e)', () => {
   let app: INestApplication<App>;
@@ -29,31 +56,14 @@ describe('Video upload (e2e)', () => {
   let token: string;
 
   beforeAll(async () => {
-    const moduleFixture = await Test.createTestingModule({
-      imports: [AppModule],
-    }).compile();
+    app = await createApp();
 
-    app = moduleFixture.createNestApplication();
-    app.useGlobalPipes(
-      new ValidationPipe({
-        whitelist: true,
-        forbidNonWhitelisted: true,
-        transform: true,
-      }),
-    );
-    app.useGlobalFilters(
-      new DomainExceptionFilter(),
-      new ValidationExceptionFilter(),
-    );
-    await app.init();
-
-    dataSource = moduleFixture.get(DataSource);
-    storage = moduleFixture.get(StorageService, { strict: false });
-    queue = moduleFixture.get<Queue>(getQueueToken(QUEUES.VIDEO_PROCESSING), {
+    dataSource = app.get(DataSource);
+    storage = app.get(StorageService, { strict: false });
+    queue = app.get<Queue>(getQueueToken(QUEUES.VIDEO_PROCESSING), {
       strict: false,
     });
-    throttlerStorage =
-      moduleFixture.get<ThrottlerStorageService>(ThrottlerStorage);
+    throttlerStorage = app.get<ThrottlerStorageService>(ThrottlerStorage);
   });
 
   afterAll(async () => {
@@ -119,6 +129,8 @@ describe('Video upload (e2e)', () => {
     it.each([
       ['without a file name', { file_name: undefined }],
       ['with a blank file name', { file_name: '   ' }],
+      ['with a null character in the file name', { file_name: 'a\0.mp4' }],
+      ['with a null character in the title', { title: 'a\0' }],
       ['with an empty file', { file_size: 0 }],
       ['with a fractional size', { file_size: 1.5 }],
       ['with a size that is not a number', { file_size: '640' }],
@@ -317,6 +329,42 @@ describe('Video upload (e2e)', () => {
         expect(await queue.getJobCountByTypes('waiting')).toBe(0);
       });
 
+      it('should return 503 while the queue is down, and complete once it is back', async () => {
+        jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+        // BullMQ prints connection errors that nobody listens to.
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        await sendPart(1, firstPart);
+        await sendPart(2, lastPart);
+        const proxy = await startRedisProxy();
+        const offlineApp = await createApp({
+          host: '127.0.0.1',
+          port: proxy.port,
+        });
+        try {
+          await proxy.stop();
+
+          const res = await request(offlineApp.getHttpServer())
+            .post(`/videos/${publicName}/upload/complete`)
+            .set('Authorization', `Bearer ${token}`)
+            .expect(503);
+
+          expect(res.body).toEqual({
+            statusCode: 503,
+            error: 'PROCESSING_UNAVAILABLE',
+            message:
+              'The file was received, but processing is temporarily unavailable. Please try again in a few minutes',
+          });
+          // The file has arrived, so there is nothing to send again.
+          const progress = await call('get', '').expect(200);
+          expect(progress.body).toMatchObject({ uploaded_parts: [1, 2] });
+          await call('post', '/complete').expect(202);
+        } finally {
+          await offlineApp.close();
+          await proxy.stop();
+          jest.restoreAllMocks();
+        }
+      }, 20000);
+
       it('should free the slot of the completed video', async () => {
         const small = await startUpload({ file_size: 7 }).expect(201);
         await startUpload().expect(201);
@@ -418,6 +466,16 @@ describe('Video upload (e2e)', () => {
 
         expect(res.body).toMatchObject({ error: 'UPLOAD_NOT_OPEN' });
         await setStatus(VideoStatus.DRAFT); // lets the cleanup find it
+      });
+
+      it('should return 404 for a malformed name', async () => {
+        const res = await request(app.getHttpServer())
+          [method](`/videos/%00/upload${path}`)
+          .set('Authorization', `Bearer ${token}`)
+          .send(body)
+          .expect(404);
+
+        expect(res.body).toMatchObject({ error: 'VIDEO_NOT_FOUND' });
       });
 
       it('should return 401 without a token', async () => {

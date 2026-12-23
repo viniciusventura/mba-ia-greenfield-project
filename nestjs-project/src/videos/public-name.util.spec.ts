@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { toPublicName } from './public-name.util';
+import { isPublicName, toPublicName } from './public-name.util';
 
 describe('toPublicName', () => {
   it('should encode a known UUID', () => {
@@ -25,5 +25,22 @@ describe('toPublicName', () => {
     );
 
     expect(decoded).toBe(uuid.replaceAll('-', ''));
+  });
+});
+
+describe('isPublicName', () => {
+  it('should accept every generated name', () => {
+    expect(isPublicName(toPublicName(randomUUID()))).toBe(true);
+  });
+
+  it.each([
+    ['empty', ''],
+    ['too short', 'a'.repeat(21)],
+    ['too long', 'a'.repeat(23)],
+    ['with a character outside the alphabet', `${'a'.repeat(21)}+`],
+    ['with a null character', `${'a'.repeat(21)}\0`],
+    ['with a line break at the end', `${'a'.repeat(22)}\n`],
+  ])('should reject a name %s', (_case, value) => {
+    expect(isPublicName(value)).toBe(false);
   });
 });

@@ -40,6 +40,7 @@
 - **Tests:** 212/212 passing (unit e integração), 68/68 e2e; 24 testes novos em src/videos e 16 em test/videos-upload.e2e-spec.ts
 - **Observations:**
   - A trava na linha do canal foi conferida pelo avesso: sem ela, o teste dos 5 pedidos simultâneos falha.
+  - Revisão após o SI-03.7: o caractere nulo, que o PostgreSQL não grava em texto, causava erro `500`. Agora é recusado com `400` no nome do arquivo e no título, e um `publicName` fora do formato responde `404` sem consultar o banco.
   - O envio é aberto no storage dentro da transação, depois da contagem: um pedido recusado pelo limite não chega ao storage. Se a gravação falhar, o envio é cancelado.
   - O limite de 60 chamadas por minuto vale por rota e por endereço IP, como o limite já existente.
   - Conferido na aplicação em execução, do cadastro ao início do envio, com o Swagger ligado.
@@ -50,6 +51,7 @@
 - **Observations:**
   - Ao cancelar um envio que o storage já não reconhece, o arquivo final também é removido: uma conclusão interrompida pode ter juntado as partes sem atualizar o banco.
   - Conferido fora do Docker, com um arquivo de 150 MiB: envio da parte 1, consulta, envio só das que faltavam e cancelamento. O MinIO também aceita o envio a partir do navegador (CORS).
+  - Revisão após o SI-03.7: se o arquivo já foi juntado e a fila falhou, a consulta das partes informa todas como recebidas. Antes respondia `UPLOAD_EXPIRED`, e a pessoa reenviaria um arquivo que já tinha chegado.
 
 ### SI-03.7 — Concluir o envio
 - **Status:** completed
@@ -59,6 +61,7 @@
   - Cancelar e concluir ao mesmo tempo: o cancelamento (SI-03.6) passou a remover o rascunho e só depois mexer no storage, na mesma transação. O MinIO aceita cancelar enquanto junta as partes e mesmo assim cria o arquivo; a conclusão, ao ver que o vídeo foi cancelado, remove esse arquivo.
   - Se a fila falhar em uma repetição com o vídeo já em `processing`, ele continua assim, e não volta a `draft`: o job pode já estar em execução.
   - Conferido fora do Docker, com um arquivo de 150 MiB e o Redis desligado: `503` e volta a `draft`; com o Redis de volta, `202` sem reenviar e um só job.
+  - Após a revisão dos passos 1 a 7 contra os critérios e os contratos: 257/257 (unit e integração) e 103/103 e2e, com o `503` também coberto pela rota.
 
 ### SI-03.8 — Consultar o vídeo e recuperar tarefa perdida
 - **Status:** pending

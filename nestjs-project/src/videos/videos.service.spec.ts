@@ -20,6 +20,7 @@ import type { StartUploadDto } from './dto/start-upload.dto';
 import { type Video, VideoStatus } from './entities/video.entity';
 import { VideosService } from './videos.service';
 
+const PUBLIC_NAME = 'PyuMHnpNTpucVQ0fanuMnQ';
 const MIB = 1024 * 1024;
 const TEN_GIB = 10 * 1024 * MIB;
 
@@ -191,9 +192,12 @@ describe('VideosService', () => {
     }
 
     const operations: [string, () => Promise<unknown>][] = [
-      ['signParts', () => service.signParts('user-1', 'name', [1])],
-      ['getUploadProgress', () => service.getUploadProgress('user-1', 'name')],
-      ['cancelUpload', () => service.cancelUpload('user-1', 'name')],
+      ['signParts', () => service.signParts('user-1', PUBLIC_NAME, [1])],
+      [
+        'getUploadProgress',
+        () => service.getUploadProgress('user-1', PUBLIC_NAME),
+      ],
+      ['cancelUpload', () => service.cancelUpload('user-1', PUBLIC_NAME)],
     ];
 
     it.each(operations)(
@@ -221,23 +225,51 @@ describe('VideosService', () => {
       },
     );
 
+    it('should not query the database for a malformed name', async () => {
+      await expect(service.getUploadProgress('user-1', '\0')).rejects.toThrow(
+        VideoNotFoundException,
+      );
+
+      expect(query.getOne).not.toHaveBeenCalled();
+    });
+
     it('should sign up to the last part, and no further', async () => {
       givenVideo();
       storage.signPartUrl.mockResolvedValue('http://signed');
 
-      const response = await service.signParts('user-1', 'name', [1, 10]);
+      const response = await service.signParts('user-1', PUBLIC_NAME, [1, 10]);
 
       expect(response.parts.map((part) => part.part_number)).toEqual([1, 10]);
       await expect(
-        service.signParts('user-1', 'name', [1, 11]),
+        service.signParts('user-1', PUBLIC_NAME, [1, 11]),
       ).rejects.toThrow(InvalidPartNumberException);
+    });
+
+    it('should report every part as received when the file is already joined', async () => {
+      givenVideo({ size_bytes: 3 * 64 * MIB });
+      storage.listParts.mockRejectedValue(new UploadExpiredException());
+      storage.getObjectSize.mockResolvedValue(3 * 64 * MIB);
+
+      const progress = await service.getUploadProgress('user-1', PUBLIC_NAME);
+
+      expect(progress.uploaded_parts).toEqual([1, 2, 3]);
+    });
+
+    it('should report the upload as expired when there is no file', async () => {
+      givenVideo();
+      storage.listParts.mockRejectedValue(new UploadExpiredException());
+      storage.getObjectSize.mockResolvedValue(null);
+
+      await expect(
+        service.getUploadProgress('user-1', PUBLIC_NAME),
+      ).rejects.toThrow(UploadExpiredException);
     });
 
     it('should remove the draft even if the storage already dropped the upload', async () => {
       givenVideo();
       storage.abortUpload.mockRejectedValue(new UploadExpiredException());
 
-      await service.cancelUpload('user-1', 'name');
+      await service.cancelUpload('user-1', PUBLIC_NAME);
 
       expect(storage.deleteObject).toHaveBeenCalledWith(
         'video-1/videos/original',
@@ -249,7 +281,7 @@ describe('VideosService', () => {
       givenVideo();
       manager.delete.mockResolvedValue({ affected: 0 });
 
-      await expect(service.cancelUpload('user-1', 'name')).rejects.toThrow(
+      await expect(service.cancelUpload('user-1', PUBLIC_NAME)).rejects.toThrow(
         UploadNotOpenException,
       );
 
@@ -258,7 +290,7 @@ describe('VideosService', () => {
     });
 
     describe('completeUpload', () => {
-      const complete = () => service.completeUpload('user-1', 'name');
+      const complete = () => service.completeUpload('user-1', PUBLIC_NAME);
 
       function givenParts(sizes: number[]): void {
         storage.listParts.mockResolvedValue(
@@ -272,13 +304,13 @@ describe('VideosService', () => {
 
       beforeEach(() => {
         // Two parts, the last one with 1000 bytes.
-        givenVideo({ public_name: 'name', size_bytes: 64 * MIB + 1000 });
+        givenVideo({ public_name: PUBLIC_NAME, size_bytes: 64 * MIB + 1000 });
         givenParts([64 * MIB, 1000]);
       });
 
       it('should join the parts, and only then publish', async () => {
         await expect(complete()).resolves.toEqual({
-          public_name: 'name',
+          public_name: PUBLIC_NAME,
           status: VideoStatus.PROCESSING,
         });
 

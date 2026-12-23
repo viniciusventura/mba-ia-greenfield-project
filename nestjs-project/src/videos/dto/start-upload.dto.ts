@@ -6,7 +6,11 @@ import {
   MaxLength,
   Min,
   MinLength,
+  NotContains,
 } from 'class-validator';
+
+/** PostgreSQL cannot store it in a text column. */
+const NULL_CHARACTER = '\0';
 
 const trim = ({ value }: { value: unknown }): unknown =>
   typeof value === 'string' ? value.trim() : value;
@@ -20,6 +24,7 @@ export class StartUploadDto {
   @IsString()
   @MinLength(1)
   @MaxLength(255)
+  @NotContains(NULL_CHARACTER)
   file_name: string;
 
   /**
@@ -46,5 +51,6 @@ export class StartUploadDto {
   @IsString()
   @MinLength(1)
   @MaxLength(255)
+  @NotContains(NULL_CHARACTER)
   title?: string;
 }
