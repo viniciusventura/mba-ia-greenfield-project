@@ -821,6 +821,7 @@ Formato herdado de `phase-02-auth/TD-07`: `{ statusCode, error, message }`.
 |----------|----------------|---------|---------------------------|
 | O conteúdo não é MP4 nem WebM | `file` | The file is not a valid MP4 or WebM video | O arquivo não é um MP4 ou WebM de verdade, mesmo com esse nome. Envie outro. |
 | Arquivo corrompido ou sem imagem | `file` | The file is corrupted or has no video | O arquivo está corrompido ou não tem imagem. Envie outro. |
+| Codec que os navegadores não tocam | `file` | The video uses a codec that browsers cannot play. Convert it to H.264 and upload it again | Este vídeo usa uma codificação que os navegadores não tocam. Converta para H.264 e envie de novo. |
 | Falha nossa, após as 3 tentativas | `system` | Processing failed due to an internal error | Tivemos um problema ao processar o vídeo. Tente de novo; não é preciso reenviar. |
 
 ---

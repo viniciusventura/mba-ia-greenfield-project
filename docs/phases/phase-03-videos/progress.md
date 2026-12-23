@@ -84,6 +84,8 @@
   - Vídeo de celular em pé: largura e altura são informadas como aparecem na tela.
   - Antes de culpar o arquivo, o serviço confirma que o storage ainda responde: uma leitura interrompida parece um arquivo corrompido.
   - Medido com vídeos de 40 MB e de 198 MB: o FFmpeg busca cerca de 40 MB nos dois casos.
+  - Revisão dos passos 8 a 11: quando não há imagem em 10% da duração (som bem mais longo que a imagem, ou um só quadro), a thumbnail é o primeiro quadro. Antes, esses vídeos válidos eram recusados como corrompidos.
+  - Revisão dos passos 8 a 11: o codec também é conferido (H.264, H.265, VP8, VP9 e AV1). Antes, um codec desconhecido virava falha nossa, com novas tentativas que nunca dariam certo, e um codec antigo chegava a `ready` sem tocar no navegador. O H.265 é aceito, embora não toque em todos os aparelhos (TD-07).
   - `MediaFileError` é problema do arquivo; qualquer outro erro é nosso. A URL assinada nunca aparece nas mensagens de erro.
 
 ### SI-03.10 — Processar o vídeo

@@ -1,4 +1,5 @@
 import { Test } from '@nestjs/testing';
+import type { VideoMetadata } from '../videos/entities/video.entity';
 import { MediaFileError } from './media-file.error';
 import { MediaService } from './media.service';
 
@@ -149,6 +150,29 @@ describe('MediaService', () => {
       });
     });
 
+    it.each(['h264', 'hevc', 'vp8', 'vp9', 'av1'])(
+      'should accept a video in %s',
+      async (codec_name) => {
+        givenProbe([{ ...videoStream, codec_name }]);
+
+        await expect(service.inspect(URL)).resolves.toMatchObject({
+          metadata: { video_codec: codec_name },
+        });
+      },
+    );
+
+    it.each([
+      ['an old codec', 'mpeg4'],
+      ['a codec that FFmpeg does not know', undefined],
+    ])('should refuse a video in %s', async (_case, codec_name) => {
+      givenProbe([{ ...videoStream, codec_name }]);
+
+      await expect(service.inspect(URL)).rejects.toMatchObject({
+        reason:
+          'The video uses a codec that browsers cannot play. Convert it to H.264 and upload it again',
+      });
+    });
+
     it('should refuse a file that FFmpeg does not understand', async () => {
       mockRunProgram.mockRejectedValue({
         ...output({ error: { code: INVALID_DATA, string: 'Invalid data' } }),
@@ -183,6 +207,47 @@ describe('MediaService', () => {
       });
 
       await expect(service.inspect(URL)).rejects.toThrow('no storage');
+    });
+  });
+
+  describe('captureThumbnail', () => {
+    const info = {
+      duration_seconds: 60,
+      width: 640,
+      height: 360,
+      metadata: { container: 'mp4' } as VideoMetadata,
+    };
+    const positions = () =>
+      mockRunProgram.mock.calls.map(([, args]: [string, string[]]) =>
+        Number(args[args.indexOf('-ss') + 1]),
+      );
+
+    it('should take the frame at 10% of the video, in a single read', async () => {
+      mockRunProgram.mockResolvedValue(output('image'));
+
+      const image = await service.captureThumbnail(URL, info);
+
+      expect(image.toString()).toBe('image');
+      expect(positions()).toEqual([6]);
+    });
+
+    it('should take the first frame when there is none at 10%', async () => {
+      mockRunProgram
+        .mockResolvedValueOnce(output(''))
+        .mockResolvedValueOnce(output('image'));
+
+      const image = await service.captureThumbnail(URL, info);
+
+      expect(image.toString()).toBe('image');
+      expect(positions()).toEqual([6, 0]);
+    });
+
+    it('should refuse a file without any frame', async () => {
+      mockRunProgram.mockResolvedValue(output(''));
+
+      await expect(service.captureThumbnail(URL, info)).rejects.toThrow(
+        MediaFileError,
+      );
     });
   });
 

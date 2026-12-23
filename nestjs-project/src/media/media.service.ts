@@ -7,6 +7,7 @@ import {
   MEDIA_FILE_PROBLEMS,
   MEDIA_PROGRAMS,
   MEDIA_TIMEOUT_MS,
+  PLAYABLE_CODECS,
   THUMBNAIL,
 } from './media.constants';
 
@@ -32,7 +33,8 @@ export interface MediaInfo {
 
 interface ProbeStream {
   codec_type: string;
-  codec_name: string;
+  /** Absent when FFmpeg does not know the codec. */
+  codec_name?: string;
   width?: number;
   height?: number;
   avg_frame_rate?: string;
@@ -71,6 +73,10 @@ export class MediaService {
     if (!video?.width || !video.height) {
       return this.rejectFile(url);
     }
+    const { codec_name: videoCodec } = video;
+    if (!videoCodec || !PLAYABLE_CODECS.includes(videoCodec)) {
+      throw new MediaFileError(MEDIA_FILE_PROBLEMS.UNPLAYABLE);
+    }
 
     const rotated = video.side_data_list?.some(
       ({ rotation }) => Math.abs(rotation ?? 0) % 180 === 90,
@@ -87,7 +93,7 @@ export class MediaService {
       height: rotated ? video.width : video.height,
       metadata: {
         container,
-        video_codec: video.codec_name,
+        video_codec: videoCodec,
         audio_codec: audio?.codec_name ?? null,
         frame_rate: parseFrameRate(video.avg_frame_rate),
         bit_rate: Number(format?.bit_rate) || null,
@@ -100,12 +106,28 @@ export class MediaService {
     url: string,
     { duration_seconds, metadata }: MediaInfo,
   ): Promise<Buffer> {
+    const container = metadata.container as Container;
+    const position = duration_seconds * THUMBNAIL.POSITION;
+    return (
+      (await this.captureFrame(url, container, position)) ??
+      // The picture may end long before the sound, as in a song with a single image.
+      (await this.captureFrame(url, container, 0)) ??
+      this.rejectFile(url)
+    );
+  }
+
+  /** The first frame from the given second on, or `null` when there is none. */
+  private async captureFrame(
+    url: string,
+    container: Container,
+    second: number,
+  ): Promise<Buffer | null> {
     const { succeeded, stdout, stderr } = await this.run(
       MEDIA_PROGRAMS.CONVERT,
       [
         '-nostdin',
-        ...['-ss', String(duration_seconds * THUMBNAIL.POSITION)],
-        ...inputOptions(metadata.container as Container),
+        ...['-ss', String(second)],
+        ...inputOptions(container),
         ...['-i', url],
         ...['-map', '0:V:0', '-frames:v', '1'],
         ...['-vf', `scale='min(${THUMBNAIL.MAX_WIDTH},iw)':-2`],
@@ -114,10 +136,10 @@ export class MediaService {
       ],
       url,
     );
-    if (succeeded && stdout.length > 0) {
-      return stdout;
+    if (succeeded) {
+      return stdout.length > 0 ? stdout : null;
     }
-    if (succeeded || stderr.includes('Invalid data found')) {
+    if (stderr.includes('Invalid data found')) {
       return this.rejectFile(url);
     }
     throw new Error(`Could not capture the thumbnail: ${stderr}`);

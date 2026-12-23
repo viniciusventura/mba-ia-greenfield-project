@@ -22,6 +22,9 @@ const run = promisify(execFile);
 const UNSUPPORTED = 'The file is not a valid MP4 or WebM video';
 const UNUSABLE = 'The file is corrupted or has no video';
 
+const UNPLAYABLE =
+  'The video uses a codec that browsers cannot play. Convert it to H.264 and upload it again';
+
 const PIECE = 16 * 1024;
 
 const H264 = ['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p'];
@@ -156,6 +159,23 @@ describe('MediaService (integration)', () => {
       expect(thumbnail).toBe('mjpeg,640,360');
     });
 
+    it.each([
+      [
+        'has a sound much longer than the picture',
+        [...picture(2), ...sound(60)],
+      ],
+      ['has a single frame', [...picture(1), '-frames:v', '1']],
+    ])(
+      'should use the first frame when the video %s',
+      async (_case, source) => {
+        const content = await generate('early.mp4', [...source, ...H264]);
+
+        const { thumbnail } = await inspectAndCapture(content);
+
+        expect(thumbnail).toBe('mjpeg,640,360');
+      },
+    );
+
     it('should turn a video recorded with the phone upright', async () => {
       const content = await convert('upright.mp4', [
         ...['-metadata:s:v:0', 'rotate=90'],
@@ -206,6 +226,23 @@ describe('MediaService (integration)', () => {
         UNUSABLE,
         async () =>
           half(await convert('indexed.mp4', ['-movflags', '+faststart'])),
+      ],
+      [
+        'an MP4 in an old codec',
+        UNPLAYABLE,
+        () => generate('old.mp4', [...picture(1), '-c:v', 'mpeg4']),
+      ],
+      [
+        'an MP4 in an unknown codec',
+        UNPLAYABLE,
+        async () => {
+          const content = await convert('unknown.mp4');
+          content.write(
+            'zzzz',
+            content.indexOf('avc1', content.indexOf('stsd')),
+          );
+          return content;
+        },
       ],
       [
         'a file that only has sound',

@@ -247,6 +247,7 @@ _Divergência a corrigir no fechamento da fase:_ `docs/diagrams/software-arch.me
 
 **Revisions:**
 - 2026-12-23 — Formatos aceitos: só MP4 e WebM. A API recusa outros tipos ao iniciar o envio, e o worker confere o conteúdo com `ffprobe`; o que não corresponder vai para `failed` com o motivo. MOV e AVI ficam de fora. Rationale: esta fase não converte vídeos, e `ready` deve significar que o navegador consegue tocar.
+- 2026-12-23 — O codec do vídeo também é conferido, porque MP4 e WebM são só o contêiner. Aceitos: H.264, H.265, VP8, VP9 e AV1; os demais, e os que o FFmpeg não conhece, vão para `failed` como problema do arquivo, com a sugestão de converter para H.264. Rationale: o H.265 não toca em todos os aparelhos, mas é o que muitos celulares gravam, e a pessoa só seria recusada depois de enviar o arquivo inteiro; o codec aparece nos metadados, para a tela poder avisar.
 
 ---
 
