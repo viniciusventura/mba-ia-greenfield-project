@@ -599,7 +599,7 @@ Inicia o envio: cria o rascunho e abre o envio em partes no storage.
 
 #### POST /videos/:publicName/upload/part-urls (SI-03.6)
 
-Assina os links das partes pedidas. Também serve para renovar links vencidos.
+Assina os links das partes pedidas. Também serve para renovar links vencidos. Cada link só aceita o tamanho exato da sua parte; com outro tamanho, o storage responde 403.
 
 **Request headers:**
 - Authorization: Bearer <access_token>
@@ -655,7 +655,7 @@ Confere as partes no storage, junta o arquivo e publica o processamento. Pode se
 
 **Error responses:**
 - 409 UPLOAD_INCOMPLETE: quando faltam partes
-- 409 UPLOAD_SIZE_MISMATCH: quando todas chegaram, mas a soma difere do tamanho declarado
+- 409 UPLOAD_SIZE_MISMATCH: quando todas chegaram, mas o tamanho de alguma difere do esperado
 - 409 UPLOAD_NOT_OPEN: quando o vídeo está em `ready` ou `failed`
 - 410 UPLOAD_EXPIRED: quando o storage já descartou o envio
 - 503 PROCESSING_UNAVAILABLE: quando a fila não aceita o job; o vídeo volta a `draft` e a chamada pode ser repetida

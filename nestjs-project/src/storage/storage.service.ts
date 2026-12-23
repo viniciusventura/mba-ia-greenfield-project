@@ -101,11 +101,15 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
     return UploadId;
   }
 
-  /** URL the client uses to send one part directly to the storage. */
+  /**
+   * URL the client uses to send one part directly to the storage, which refuses
+   * any other size: otherwise the limit of the file could be ignored.
+   */
   async signPartUrl(
     key: string,
     uploadId: string,
     partNumber: number,
+    sizeBytes: number,
     expiresInSeconds: number,
   ): Promise<string> {
     return getSignedUrl(
@@ -115,6 +119,7 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
         Key: key,
         UploadId: uploadId,
         PartNumber: partNumber,
+        ContentLength: sizeBytes,
       }),
       { expiresIn: expiresInSeconds },
     );

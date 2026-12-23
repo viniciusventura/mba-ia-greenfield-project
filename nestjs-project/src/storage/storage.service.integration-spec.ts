@@ -71,6 +71,7 @@ describe('StorageService (integration)', () => {
       key,
       uploadId,
       partNumber,
+      body.length,
       EXPIRES_IN,
     );
     const response = await fetch(url, {
@@ -104,6 +105,22 @@ describe('StorageService (integration)', () => {
         await service.signInternalReadUrl(key, EXPIRES_IN),
       );
       expect(stored.equals(content)).toBe(true);
+    });
+
+    it('should refuse a part of another size', async () => {
+      const uploadId = await service.createUpload(key, 'video/mp4');
+      const url = await service.signPartUrl(key, uploadId, 1, 1000, EXPIRES_IN);
+
+      for (const size of [999, 1001]) {
+        const response = await fetch(url, {
+          method: 'PUT',
+          body: new Uint8Array(size),
+        });
+        expect(response.status).toBe(403);
+      }
+
+      expect(await service.listParts(key, uploadId)).toEqual([]);
+      await service.abortUpload(key, uploadId);
     });
 
     it('should list only the parts already received', async () => {
@@ -222,7 +239,7 @@ describe('StorageService (integration)', () => {
     const otherService = other.get(StorageService);
 
     const urls = await Promise.all([
-      otherService.signPartUrl(key, 'upload-id', 1, EXPIRES_IN),
+      otherService.signPartUrl(key, 'upload-id', 1, 1000, EXPIRES_IN),
       otherService.signPublicReadUrl(key, EXPIRES_IN),
       otherService.signInternalReadUrl(key, EXPIRES_IN),
     ]);

@@ -53,6 +53,7 @@
   - Ao cancelar um envio que o storage já não reconhece, o arquivo final também é removido: uma conclusão interrompida pode ter juntado as partes sem atualizar o banco.
   - Conferido fora do Docker, com um arquivo de 150 MiB: envio da parte 1, consulta, envio só das que faltavam e cancelamento. O MinIO também aceita o envio a partir do navegador (CORS).
   - Revisão após o SI-03.7: se o arquivo já foi juntado e a fila falhou, a consulta das partes informa todas como recebidas. Antes respondia `UPLOAD_EXPIRED`, e a pessoa reenviaria um arquivo que já tinha chegado.
+  - Revisão após o SI-03.7: o link de cada parte leva o tamanho exato dela na assinatura, e o MinIO recusa qualquer outro com `403`. Antes, dava para declarar 1.000 bytes e enviar 20 MiB; só a conclusão barrava.
 
 ### SI-03.7 — Concluir o envio
 - **Status:** completed
@@ -62,7 +63,7 @@
   - Cancelar e concluir ao mesmo tempo: o cancelamento (SI-03.6) só remove o rascunho se ele ainda estiver em `draft`, e só apaga o arquivo final depois disso. O MinIO aceita cancelar enquanto junta as partes e mesmo assim cria o arquivo; a conclusão, ao ver que o vídeo foi cancelado, remove esse arquivo.
   - Se a fila falhar em uma repetição com o vídeo já em `processing`, ele continua assim, e não volta a `draft`: o job pode já estar em execução.
   - Conferido fora do Docker, com um arquivo de 150 MiB e o Redis desligado: `503` e volta a `draft`; com o Redis de volta, `202` sem reenviar e um só job.
-  - Após a revisão dos passos 1 a 7 contra os critérios e os contratos: 260/260 (unit e integração) e 104/104 e2e, com o `503` também coberto pela rota.
+  - Após a revisão dos passos 1 a 7 contra os critérios e os contratos: 262/262 (unit e integração) e 105/105 e2e, com o `503` também coberto pela rota.
 
 ### SI-03.8 — Consultar o vídeo e recuperar tarefa perdida
 - **Status:** pending

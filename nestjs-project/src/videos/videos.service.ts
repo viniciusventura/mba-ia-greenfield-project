@@ -119,6 +119,7 @@ export class VideosService {
           video.storage_key,
           video.upload_id,
           partNumber,
+          partSize(video, partNumber),
           expiresIn,
         ),
       })),
@@ -365,15 +366,18 @@ function assertAllParts(video: Video, parts: UploadedPart[]): void {
   }
   // Checking each part, and not only the sum, also catches parts cut in the
   // wrong place, which the storage would refuse to join.
-  const lastPartSize = video.size_bytes - (count - 1) * video.part_size_bytes;
   const matches = parts.every(
-    ({ partNumber, sizeBytes }) =>
-      sizeBytes ===
-      (partNumber === count ? lastPartSize : video.part_size_bytes),
+    ({ partNumber, sizeBytes }) => sizeBytes === partSize(video, partNumber),
   );
   if (!matches) {
     throw new UploadSizeMismatchException();
   }
+}
+
+/** Every part has the same size, except the last one, which has what is left. */
+function partSize(video: Video, partNumber: number): number {
+  const sentBefore = (partNumber - 1) * video.part_size_bytes;
+  return Math.min(video.part_size_bytes, video.size_bytes - sentBefore);
 }
 
 function partCount(video: Video): number {

@@ -5,7 +5,8 @@ export class SignedPartDto {
   part_number: number;
 
   @ApiProperty({
-    description: 'Send the bytes of the part here with PUT, without a token',
+    description:
+      'Send the bytes of the part here with PUT, without a token. The storage answers 403 if the size is not exactly the one of the part, or if the URL has expired',
   })
   url: string;
 }

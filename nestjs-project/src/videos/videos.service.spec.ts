@@ -226,6 +226,17 @@ describe('VideosService', () => {
       },
     );
 
+    it('should sign each part with its exact size', async () => {
+      givenVideo({ size_bytes: 64 * MIB + 1000 });
+
+      await service.signParts('user-1', PUBLIC_NAME, [1, 2]);
+
+      const sizes = storage.signPartUrl.mock.calls.map(
+        (call: unknown[]) => call[3],
+      );
+      expect(sizes).toEqual([64 * MIB, 1000]);
+    });
+
     it('should not query the database for a malformed name', async () => {
       await expect(service.getUploadProgress('user-1', '\0')).rejects.toThrow(
         VideoNotFoundException,

@@ -199,7 +199,7 @@ describe('Video upload (e2e)', () => {
   });
 
   describe('with an upload in progress', () => {
-    // Two parts, by the declared size; the content actually sent can be small.
+    const PARTS = [new Uint8Array(64 * MIB), new Uint8Array(1000)];
     const FILE_SIZE = 64 * MIB + 1000;
     let publicName: string;
 
@@ -220,7 +220,7 @@ describe('Video upload (e2e)', () => {
 
     async function sendPart(
       partNumber: number,
-      body: string | Uint8Array<ArrayBuffer> = 'content',
+      body: string | Uint8Array<ArrayBuffer> = PARTS[partNumber - 1],
     ): Promise<void> {
       const res = await call('post', '/part-urls')
         .send({ part_numbers: [partNumber] })
@@ -252,10 +252,27 @@ describe('Video upload (e2e)', () => {
         const validity = new Date(body.expires_at).getTime() - before;
         expect(validity).toBeGreaterThanOrEqual(3600 * 1000);
         expect(validity).toBeLessThan(3610 * 1000);
-        for (const { url } of body.parts) {
-          const sent = await fetch(url, { method: 'PUT', body: 'content' });
+        for (const { part_number, url } of body.parts) {
+          const sent = await fetch(url, {
+            method: 'PUT',
+            body: PARTS[part_number - 1],
+          });
           expect(sent.status).toBe(200);
         }
+      });
+
+      it('should return URLs that refuse more than the declared size', async () => {
+        const res = await call('post', '/part-urls')
+          .send({ part_numbers: [2] })
+          .expect(200);
+
+        const [{ url }] = (res.body as { parts: { url: string }[] }).parts;
+        const sent = await fetch(url, {
+          method: 'PUT',
+          body: new Uint8Array(1001),
+        });
+
+        expect(sent.status).toBe(403);
       });
 
       it('should return 400 for a part above the last one', async () => {
@@ -305,11 +322,8 @@ describe('Video upload (e2e)', () => {
     });
 
     describe('POST /videos/:publicName/upload/complete', () => {
-      const firstPart = new Uint8Array(64 * MIB);
-      const lastPart = new Uint8Array(1000);
-
       it('should ask to resume when a part is missing, and then complete', async () => {
-        await sendPart(1, firstPart);
+        await sendPart(1);
 
         const refused = await call('post', '/complete').expect(409);
         expect(refused.body).toMatchObject({ error: 'UPLOAD_INCOMPLETE' });
@@ -317,7 +331,7 @@ describe('Video upload (e2e)', () => {
         expect(progress.body).toMatchObject({ uploaded_parts: [1] });
         expect(await queue.getJobCountByTypes('waiting')).toBe(0);
 
-        await sendPart(2, lastPart);
+        await sendPart(2);
         for (let i = 0; i < 2; i++) {
           const res = await call('post', '/complete').expect(202);
           expect(res.body).toEqual({
@@ -339,6 +353,10 @@ describe('Video upload (e2e)', () => {
       it('should return 409 when the file has another size', async () => {
         await sendPart(1);
         await sendPart(2);
+        // The URLs already refuse another size, so the difference is forced here.
+        await dataSource
+          .getRepository(Video)
+          .update({ public_name: publicName }, { size_bytes: FILE_SIZE - 1 });
 
         const res = await call('post', '/complete').expect(409);
 
@@ -350,8 +368,8 @@ describe('Video upload (e2e)', () => {
         jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
         // BullMQ prints connection errors that nobody listens to.
         jest.spyOn(console, 'error').mockImplementation(() => {});
-        await sendPart(1, firstPart);
-        await sendPart(2, lastPart);
+        await sendPart(1);
+        await sendPart(2);
         const proxy = await startRedisProxy();
         const offlineApp = await createApp({
           host: '127.0.0.1',
@@ -387,7 +405,7 @@ describe('Video upload (e2e)', () => {
         await startUpload().expect(201);
         await startUpload().expect(409);
         publicName = (small.body as { public_name: string }).public_name;
-        await sendPart(1);
+        await sendPart(1, '7 bytes');
 
         await call('post', '/complete').expect(202);
 
