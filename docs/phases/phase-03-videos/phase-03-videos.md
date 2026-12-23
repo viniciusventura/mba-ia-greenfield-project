@@ -376,14 +376,15 @@ Entregar no backend o upload de vídeos de até 10GB direto ao storage, com pré
 
 ### SI-03.12 — Expurgar envios abandonados
 
-**Description:** Remove de hora em hora os rascunhos parados há mais de 48 horas, no storage e no banco.
+**Description:** Remove de hora em hora os rascunhos parados há mais de 48 horas, no storage e no banco, e o arquivo dos vídeos recusados há mais de 48 horas.
 
 **Technical actions:**
 
 1. Criar `src/videos/maintenance/upload-purge.service.ts`: buscar, em lotes, vídeos em `draft` criados há mais de 48 horas; para cada um, cancelar o envio, remover o objeto que exista e apagar a linha, conferindo que ainda está em `draft` (per `phase-03-videos/TD-12`)
-2. Tratar cada vídeo isoladamente: a falha em um é registrada no log e não interrompe os demais
-3. Criar `src/videos/maintenance/upload-purge.processor.ts` (`WorkerHost` da fila `video-maintenance`)
-4. Registrar no início do worker a tarefa agendada `purge-abandoned-uploads`, a cada 1 hora, com identificador fixo para não duplicar em reinícios (per `phase-03-videos/TD-12`)
+2. Buscar também vídeos em `failed` com `failure_type = 'file'` há mais de 48 horas: apagar só o objeto do vídeo e gravar `file_removed_at`, em uma coluna nova criada por migration, para não repetir a remoção a cada hora; a linha e o motivo permanecem (per `phase-03-videos/TD-12`)
+3. Tratar cada vídeo isoladamente: a falha em um é registrada no log e não interrompe os demais
+4. Criar `src/videos/maintenance/upload-purge.processor.ts` (`WorkerHost` da fila `video-maintenance`)
+5. Registrar no início do worker a tarefa agendada `purge-abandoned-uploads`, a cada 1 hora, com identificador fixo para não duplicar em reinícios (per `phase-03-videos/TD-12`)
 
 **Tests:**
 
@@ -397,7 +398,8 @@ Entregar no backend o upload de vídeos de até 10GB direto ao storage, com pré
 **Acceptance criteria:**
 
 - Um rascunho com 49 horas é removido do banco, e as partes dele deixam o storage; um com 47 horas permanece
-- Vídeos em `processing`, `ready` e `failed` com mais de 48 horas nunca são tocados
+- Vídeos em `processing`, `ready` e `failed` por falha do sistema com mais de 48 horas nunca são tocados
+- Um vídeo recusado por problema do arquivo há 49 horas perde só o arquivo no storage, e a consulta ainda mostra o motivo; um recusado há 47 horas permanece inteiro
 - Com três rascunhos vencidos e falha no segundo, o primeiro e o terceiro são removidos
 - Iniciar o worker duas vezes mantém um só agendamento
 - Um rascunho vencido cujo envio o storage já descartou também é removido
@@ -527,7 +529,7 @@ Tabela `videos`.
 | channel_id | uuid | FK → channels.id, not null | Dono do vídeo |
 | title | varchar(255) | not null | Nome do arquivo sem a extensão, ou o título informado ao iniciar (`phase-03-videos/TD-10`) |
 | original_filename | varchar(255) | not null | Usado como nome do arquivo no download |
-| mime_type | varchar(50) | not null | `video/mp4` ou `video/webm` (`phase-03-videos/TD-07`) |
+| mime_type | varchar(50) | not null | `video/mp4` ou `video/webm` (`phase-03-videos/TD-07`). Declarado no início do envio; o worker o corrige pelo conteúdo |
 | size_bytes | bigint | not null | Tamanho declarado, conferido ao concluir. Máximo de 10737418240 |
 | status | enum | not null, default `'draft'`, values: `'draft'`, `'processing'`, `'ready'`, `'failed'` | Tipo enum do PostgreSQL (`phase-03-videos/TD-10`) |
 | storage_key | varchar(255) | not null | `{id}/videos/original` (`phase-03-videos/TD-05`) |
@@ -540,6 +542,7 @@ Tabela `videos`.
 | metadata | jsonb | nullable | `{ container, video_codec, audio_codec, frame_rate, bit_rate }` |
 | failure_type | enum | nullable, values: `'system'`, `'file'` | Tipo enum do PostgreSQL. Só `'system'` permite nova tentativa (`phase-03-videos/TD-11`) |
 | failure_reason | varchar(255) | nullable | Motivo legível da falha |
+| file_removed_at | timestamp | nullable | Quando o expurgo apagou o arquivo de um vídeo recusado (`phase-03-videos/TD-12`) |
 | created_at | timestamp | not null, auto-generated | `@CreateDateColumn` |
 | updated_at | timestamp | not null, auto-generated | `@UpdateDateColumn` |
 
@@ -730,7 +733,7 @@ Processa de novo um vídeo em `failed`, sem novo envio.
 
 #### GET /videos/:publicName/stream-url (SI-03.14)
 
-Entrega a URL assinada para assistir. O storage responde aos pedidos de trecho (`Range`) com `206 Partial Content`.
+Entrega a URL assinada para assistir. O storage responde aos pedidos de trecho (`Range`) com `206 Partial Content`, e com o `mime_type` do vídeo como `Content-Type`.
 
 **Request headers:**
 - Authorization: Bearer <access_token>
@@ -857,7 +860,7 @@ Fila `video-maintenance`.
 **Producer:** tarefa agendada registrada pelo worker, a cada 1 hora (per `phase-03-videos/TD-12`)
 **Consumer:** `UploadPurgeProcessor`, no container do worker (per `phase-03-videos/TD-12`)
 **Trigger:** agendamento
-**Delivery semantics:** at-least-once (per `phase-03-videos/TD-12`). Trata só vídeos em `draft` criados há mais de 48 horas: cancela o envio no storage e remove a linha. Repetir não causa efeito, e a falha em um vídeo não interrompe os demais.
+**Delivery semantics:** at-least-once (per `phase-03-videos/TD-12`). Trata só vídeos em `draft` criados há mais de 48 horas: cancela o envio no storage e remove a linha. Também apaga o arquivo dos vídeos em `failed` com `failure_type = 'file'` há mais de 48 horas, mantendo a linha. Repetir não causa efeito, e a falha em um vídeo não interrompe os demais.
 
 ---
 

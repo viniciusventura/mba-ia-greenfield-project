@@ -185,6 +185,9 @@ _Source files:_
 
 **Note:** Diverge da recomendação: preferiu-se manter storage e banco coerentes, com a regra no nosso código. A tarefa agendada roda no worker, usando o agendador do BullMQ (TD-01). Ela trata só vídeos em `draft` com envio incompleto há mais de 48 horas: cancela o envio no storage, o que apaga as partes, e remove o rascunho. A expiração automática do MinIO (24 horas por padrão) precisa ser configurada acima desse prazo, senão apagaria os envios antes da nossa rotina.
 
+**Revisions:**
+- 2026-12-23 — O expurgo também apaga o arquivo dos vídeos em `failed` por problema do arquivo, 48 horas depois da falha. A linha continua, com o motivo. Vídeos com falha do sistema nunca são tocados, porque podem ser processados de novo. Rationale: a falha do arquivo é definitiva, e até 10GB ficariam ocupados para sempre; o prazo permite recuperar o arquivo se o erro de avaliação for nosso.
+
 **Libraries:** —
 
 ### phase-03-videos/TD-13

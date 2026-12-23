@@ -23,7 +23,12 @@ describe('VideoProcessingService', () => {
     deleteObject: jest.fn(),
   };
   const media = { inspect: jest.fn(), captureThumbnail: jest.fn() };
-  const info = { duration_seconds: 4, width: 640, height: 360, metadata: {} };
+  const info = {
+    duration_seconds: 4,
+    width: 640,
+    height: 360,
+    metadata: { container: 'webm' },
+  };
   const image = Buffer.from('image');
   let service: VideoProcessingService;
 
@@ -66,7 +71,12 @@ describe('VideoProcessingService', () => {
     expect(repository.update).toHaveBeenCalledTimes(1);
     expect(repository.update).toHaveBeenCalledWith(
       { id: VIDEO_ID, status: VideoStatus.PROCESSING },
-      { ...info, thumbnail_key: THUMBNAIL_KEY, status: VideoStatus.READY },
+      {
+        ...info,
+        mime_type: 'video/webm',
+        thumbnail_key: THUMBNAIL_KEY,
+        status: VideoStatus.READY,
+      },
     );
   });
 

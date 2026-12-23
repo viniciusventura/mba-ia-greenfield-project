@@ -96,6 +96,7 @@
   - Falha do arquivo encerra o job com sucesso: o resultado fica no vídeo, e não há o que repetir.
   - A desistência por falha nossa é gravada no evento `failed` da fila, e não dentro do processamento. Assim cobre também o worker que morre no meio do serviço: na segunda vez a fila encerra o job sem chamar o processamento, mesmo com tentativas sobrando. Conferido matando o worker duas vezes.
   - Se nem a desistência puder ser gravada (banco fora do ar), o vídeo continua em `processing` sem job, e a próxima consulta recria a tarefa (SI-03.8).
+  - Revisão dos passos 1 a 11: o worker grava em `mime_type` o tipo real. Um WebM renomeado para `.mp4` ficava `ready` como `video/mp4`. O objeto no storage mantém o tipo declarado; a URL de assistir (SI-03.14) deve informar o do banco.
   - Se o vídeo for removido durante o processamento, a thumbnail recém-gravada também é removida.
   - Acrescentado `video.processor.spec.ts` (unit), que não estava no plano, para as ramificações do evento de falha.
 

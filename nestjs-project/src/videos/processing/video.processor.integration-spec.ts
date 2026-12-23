@@ -48,6 +48,7 @@ describe('VideoProcessor (integration)', () => {
   let dataSource: DataSource;
   let channel: Channel;
   let content: Buffer;
+  let webm: Buffer;
   let ids: string[];
 
   beforeAll(async () => {
@@ -60,6 +61,13 @@ describe('VideoProcessor (integration)', () => {
       path,
     ]);
     content = await readFile(path);
+    const webmPath = join(folder, 'video.webm');
+    await run('ffmpeg', [
+      ...['-nostdin', '-v', 'error', '-i', path],
+      ...['-c:v', 'libvpx', '-deadline', 'realtime', '-cpu-used', '8'],
+      webmPath,
+    ]);
+    webm = await readFile(webmPath);
     await rm(folder, { recursive: true });
 
     module = await Test.createTestingModule({
@@ -181,6 +189,21 @@ describe('VideoProcessor (integration)', () => {
     expect(video.duration_seconds).toBeCloseTo(2, 1);
     const image = await readObject(thumbnailKey(id));
     expect(image.subarray(0, 3)).toEqual(Buffer.from([0xff, 0xd8, 0xff]));
+  });
+
+  it('should correct the type of a WebM renamed to MP4', async () => {
+    const id = await createVideo(webm);
+    expect(await videos.findOneByOrFail({ id })).toMatchObject({
+      mime_type: 'video/mp4',
+    });
+
+    await runJob(id);
+
+    expect(await videos.findOneByOrFail({ id })).toMatchObject({
+      status: VideoStatus.READY,
+      mime_type: 'video/webm',
+      metadata: { container: 'webm' },
+    });
   });
 
   it('should blame a file that is not a video, in a single attempt', async () => {

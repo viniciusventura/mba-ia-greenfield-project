@@ -66,7 +66,13 @@ export class VideoProcessingService {
 
     const { affected } = await this.videoRepository.update(
       { id: video.id, status: VideoStatus.PROCESSING },
-      { ...info, thumbnail_key: thumbnailKey, status: VideoStatus.READY },
+      {
+        ...info,
+        // The declared type comes from the name of the file, which may be wrong.
+        mime_type: `video/${info.metadata.container}`,
+        thumbnail_key: thumbnailKey,
+        status: VideoStatus.READY,
+      },
     );
     if (!affected && !(await this.videoRepository.existsBy({ id: video.id }))) {
       // Removed meanwhile, and nobody else would remove the image.
