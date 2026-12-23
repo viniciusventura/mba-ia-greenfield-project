@@ -26,6 +26,7 @@ import { SignPartsDto } from './dto/sign-parts.dto';
 import { StartUploadResponseDto } from './dto/start-upload-response.dto';
 import { StartUploadDto } from './dto/start-upload.dto';
 import { UploadProgressResponseDto } from './dto/upload-progress-response.dto';
+import { VideoResponseDto } from './dto/video-response.dto';
 import { VideosService } from './videos.service';
 
 @ApiTags('videos')
@@ -82,6 +83,34 @@ export class VideosController {
     @Body() dto: StartUploadDto,
   ): Promise<StartUploadResponseDto> {
     return this.videosService.startUpload(user.sub, dto);
+  }
+
+  @Get(':publicName')
+  @ApiOperation({
+    summary: 'Get a video',
+    description:
+      'Returns the data and the status of the video. Call it from time to time to follow the processing.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'The video',
+    type: VideoResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'The video does not exist or belongs to someone else',
+    schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+  })
+  async getVideo(
+    @CurrentUser() user: JwtPayload,
+    @Param('publicName') publicName: string,
+  ): Promise<VideoResponseDto> {
+    return this.videosService.getVideo(user.sub, publicName);
   }
 
   @Post(':publicName/upload/part-urls')

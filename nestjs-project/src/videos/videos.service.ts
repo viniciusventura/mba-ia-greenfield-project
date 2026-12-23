@@ -6,6 +6,7 @@ import { DataSource, type EntityManager, Repository } from 'typeorm';
 import { Channel } from '../channels/entities/channel.entity';
 import {
   InvalidPartNumberException,
+  ProcessingUnavailableException,
   UnsupportedVideoFormatException,
   UploadExpiredException,
   UploadIncompleteException,
@@ -23,7 +24,8 @@ import type { StartUploadResponseDto } from './dto/start-upload-response.dto';
 import type { StartUploadDto } from './dto/start-upload.dto';
 import type { SignPartsResponseDto } from './dto/sign-parts-response.dto';
 import type { UploadProgressResponseDto } from './dto/upload-progress-response.dto';
-import { Video, VideoStatus } from './entities/video.entity';
+import type { VideoResponseDto } from './dto/video-response.dto';
+import { Video, VideoFailureType, VideoStatus } from './entities/video.entity';
 import { isPublicName, toPublicName } from './public-name.util';
 import { ACCEPTED_MIME_TYPES } from './videos.constants';
 
@@ -195,6 +197,60 @@ export class VideosService {
       }
       return false;
     }
+  }
+
+  /** Tells the status and the data of the video, as far as they are known. */
+  async getVideo(
+    userId: string,
+    publicName: string,
+  ): Promise<VideoResponseDto> {
+    const video = await this.findOwnVideo(userId, publicName);
+    if (video.status === VideoStatus.PROCESSING) {
+      await this.recoverLostJob(video.id);
+    }
+    return {
+      public_name: video.public_name,
+      title: video.title,
+      status: video.status,
+      mime_type: video.mime_type,
+      size_bytes: video.size_bytes,
+      duration_seconds: video.duration_seconds,
+      width: video.width,
+      height: video.height,
+      metadata: video.metadata,
+      thumbnail_url: await this.signThumbnail(video),
+      failure: failureOf(video),
+      created_at: video.created_at.toISOString(),
+    };
+  }
+
+  /**
+   * The API may stop after changing the status and before publishing the job.
+   * Without the queue the answer is still right, so the next call tries again.
+   */
+  private async recoverLostJob(videoId: string): Promise<void> {
+    try {
+      if (await this.videoQueueService.hasPendingJob(videoId)) {
+        return;
+      }
+      await this.videoQueueService.publish(videoId);
+      this.logger.warn(`Video ${videoId} had no job and was published again`);
+    } catch (error) {
+      if (!(error instanceof ProcessingUnavailableException)) {
+        throw error;
+      }
+      this.logger.error(`Could not check the job of video ${videoId}`, error);
+    }
+  }
+
+  private async signThumbnail(video: Video): Promise<string | null> {
+    if (video.status !== VideoStatus.READY || video.thumbnail_key === null) {
+      return null;
+    }
+    return this.storageService.signPublicReadUrl(
+      video.thumbnail_key,
+      this.config.playbackUrlExpirationHours * 60 * 60,
+    );
   }
 
   /** Another call completed or cancelled the upload meanwhile: looks again. */
@@ -372,6 +428,16 @@ function assertAllParts(video: Video, parts: UploadedPart[]): void {
   if (!matches) {
     throw new UploadSizeMismatchException();
   }
+}
+
+function failureOf(video: Video): VideoResponseDto['failure'] {
+  if (video.status !== VideoStatus.FAILED) {
+    return null;
+  }
+  return {
+    reason: video.failure_reason ?? '',
+    can_retry: video.failure_type === VideoFailureType.SYSTEM,
+  };
 }
 
 /** Every part has the same size, except the last one, which has what is left. */

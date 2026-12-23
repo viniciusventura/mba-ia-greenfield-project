@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 7/16 completed
+**SIs:** 8/16 completed
 
 ### SI-03.1 — Preparar storage, fila e configuração
 - **Status:** completed
@@ -66,9 +66,13 @@
   - Após a revisão dos passos 1 a 7 contra os critérios e os contratos: 262/262 (unit e integração) e 105/105 e2e, com o `503` também coberto pela rota.
 
 ### SI-03.8 — Consultar o vídeo e recuperar tarefa perdida
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 274/274 passing (unit e integração), 114/114 e2e; 12 testes novos em src/videos e 9 em test/videos.e2e-spec.ts
+- **Observations:**
+  - O link da thumbnail vale o mesmo que os de assistir e baixar (48 horas, configurável).
+  - Recriar uma tarefa deixa um aviso no log, para o caso não passar despercebido. Só a fila fora do ar é tolerada; qualquer outro erro aparece.
+  - Os campos inteiros da resposta aparecem como `integer` no OpenAPI; os DTOs anteriores ainda mostram `number` (rever no SI-03.15).
+  - Conferido na aplicação em execução: com a tarefa apagada do Redis, a consulta a recria uma só vez; com o Redis desligado, a consulta responde normalmente.
 
 ### SI-03.9 — Extrair metadados e thumbnail com FFmpeg
 - **Status:** pending

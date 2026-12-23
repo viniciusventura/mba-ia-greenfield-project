@@ -1,5 +1,9 @@
+import { getQueueToken } from '@nestjs/bullmq';
+import type { INestApplicationContext } from '@nestjs/common';
+import type { Queue } from 'bullmq';
 import { type AddressInfo, connect, createServer, type Socket } from 'node:net';
 import queueConfig from '../config/queue.config';
+import { QUEUES } from '../queue/queue.constants';
 
 /** Forwards to the real Redis, and can be taken down without affecting it. */
 export async function startRedisProxy(): Promise<{
@@ -38,4 +42,20 @@ export async function startRedisProxy(): Promise<{
         sockets.forEach((socket) => socket.destroy());
       }),
   };
+}
+
+/**
+ * Waits for the queues to reconnect. Closing an application before that leaves
+ * retry timers behind, which keep Jest from exiting for a moment.
+ */
+export async function waitForQueues(
+  app: Pick<INestApplicationContext, 'get'>,
+): Promise<void> {
+  for (const name of Object.values(QUEUES)) {
+    const queue = app.get<Queue>(getQueueToken(name), { strict: false });
+    const client = await queue.backend.client;
+    while (client.status !== 'ready') {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
 }

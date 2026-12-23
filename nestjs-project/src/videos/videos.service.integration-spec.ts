@@ -22,7 +22,7 @@ import {
   createTestDataSource,
 } from '../test/create-test-data-source';
 import { cleanVideoStorage } from '../test/open-uploads';
-import { startRedisProxy } from '../test/redis-proxy';
+import { startRedisProxy, waitForQueues } from '../test/redis-proxy';
 import { User } from '../users/entities/user.entity';
 import { Video, VideoStatus } from './entities/video.entity';
 import { VideosModule } from './videos.module';
@@ -263,6 +263,35 @@ describe('VideosService (integration)', () => {
       );
     });
 
+    it('should recreate a lost job when the video is consulted, only once', async () => {
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+      await complete();
+      await (await queue.getJob(video.id))!.remove();
+      expect(await queue.getJobCountByTypes('waiting')).toBe(0);
+
+      const consult = () =>
+        service.getVideo(channel.user_id, video.public_name);
+      await consult();
+      await consult();
+
+      expect(await queue.getJob(video.id)).toBeDefined();
+      expect(await queue.getJobCountByTypes('waiting')).toBe(1);
+    });
+
+    it('should recreate a lost job from simultaneous consultations', async () => {
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+      await complete();
+      await (await queue.getJob(video.id))!.remove();
+
+      await Promise.all(
+        Array.from({ length: 5 }, () =>
+          service.getVideo(channel.user_id, video.public_name),
+        ),
+      );
+
+      expect(await queue.getJobCountByTypes('waiting')).toBe(1);
+    });
+
     it('should go on after a crash between joining and saving', async () => {
       const parts = await storage.listParts(
         video.storage_key,
@@ -344,13 +373,7 @@ describe('VideosService (integration)', () => {
         });
 
         await proxy.start();
-        const { client } = proxied.get<Queue>(
-          getQueueToken(QUEUES.VIDEO_PROCESSING),
-          { strict: false },
-        ).backend;
-        while ((await client).status !== 'ready') {
-          await new Promise((resolve) => setTimeout(resolve, 50));
-        }
+        await waitForQueues(proxied);
         await complete(proxiedService);
 
         expect(await queue.getJob(video.id)).toBeDefined();

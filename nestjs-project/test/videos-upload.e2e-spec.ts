@@ -1,52 +1,23 @@
 import { getQueueToken } from '@nestjs/bullmq';
-import { INestApplication, Logger, ValidationPipe } from '@nestjs/common';
+import { INestApplication, Logger } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { Test } from '@nestjs/testing';
 import { ThrottlerStorage, ThrottlerStorageService } from '@nestjs/throttler';
 import type { Queue } from 'bullmq';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
-import { AppModule } from '../src/app.module';
 import { StorageUnavailableException } from '../src/common/exceptions/domain.exception';
-import { DomainExceptionFilter } from '../src/common/filters/domain-exception.filter';
-import { ValidationExceptionFilter } from '../src/common/filters/validation-exception.filter';
-import queueConfig from '../src/config/queue.config';
 import { QUEUES } from '../src/queue/queue.constants';
 import { StorageService } from '../src/storage/storage.service';
 import { cleanAllTables } from '../src/test/create-test-data-source';
 import { abortOpenUploads, cleanVideoStorage } from '../src/test/open-uploads';
-import { startRedisProxy } from '../src/test/redis-proxy';
+import { startRedisProxy, waitForQueues } from '../src/test/redis-proxy';
 import { UsersService } from '../src/users/users.service';
 import { Video, VideoStatus } from '../src/videos/entities/video.entity';
+import { createApp } from './create-app';
 
 const MIB = 1024 * 1024;
 const TEN_GIB = 10 * 1024 * MIB;
-
-async function createApp(
-  redis: { host?: string; port?: number } = {},
-): Promise<INestApplication<App>> {
-  const moduleFixture = await Test.createTestingModule({
-    imports: [AppModule],
-  })
-    .overrideProvider(queueConfig.KEY)
-    .useValue({ ...queueConfig(), ...redis })
-    .compile();
-
-  const app = moduleFixture.createNestApplication<INestApplication<App>>();
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-    }),
-  );
-  app.useGlobalFilters(
-    new DomainExceptionFilter(),
-    new ValidationExceptionFilter(),
-  );
-  return app.init();
-}
 
 describe('Video upload (e2e)', () => {
   let app: INestApplication<App>;
@@ -394,6 +365,8 @@ describe('Video upload (e2e)', () => {
           expect(progress.body).toMatchObject({ uploaded_parts: [1, 2] });
           await call('post', '/complete').expect(202);
         } finally {
+          await proxy.start();
+          await waitForQueues(offlineApp);
           await offlineApp.close();
           await proxy.stop();
           jest.restoreAllMocks();

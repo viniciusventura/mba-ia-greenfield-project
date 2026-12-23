@@ -5,7 +5,7 @@ import { ConfigModule } from '@nestjs/config';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { Queue, UnrecoverableError, Worker } from 'bullmq';
 import queueConfig from '../config/queue.config';
-import { startRedisProxy } from '../test/redis-proxy';
+import { startRedisProxy, waitForQueues } from '../test/redis-proxy';
 import {
   JOBS,
   type ProcessVideoJobData,
@@ -191,12 +191,7 @@ describe('VideoQueueService (integration)', () => {
       await expectUnavailable(() => proxiedService.hasPendingJob(videoId));
 
       await proxy.start();
-      const client = await proxied.get<VideoQueue>(
-        getQueueToken(QUEUES.VIDEO_PROCESSING),
-      ).backend.client;
-      while (client.status !== 'ready') {
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      }
+      await waitForQueues(proxied);
       expect(await queue.getJob(videoId)).toBeUndefined();
       await proxiedService.publish(videoId);
       expect(await service.hasPendingJob(videoId)).toBe(true);

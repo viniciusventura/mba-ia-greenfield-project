@@ -18,7 +18,7 @@ import videosConfig from '../config/videos.config';
 import { VideoQueueService } from '../queue/video-queue.service';
 import { StorageService } from '../storage/storage.service';
 import type { StartUploadDto } from './dto/start-upload.dto';
-import { Video, VideoStatus } from './entities/video.entity';
+import { Video, VideoFailureType, VideoStatus } from './entities/video.entity';
 import { VideosService } from './videos.service';
 
 const PUBLIC_NAME = 'PyuMHnpNTpucVQ0fanuMnQ';
@@ -43,8 +43,9 @@ describe('VideosService', () => {
     deleteObject: jest.fn(),
     completeUpload: jest.fn(),
     getObjectSize: jest.fn(),
+    signPublicReadUrl: jest.fn(),
   };
-  const queue = { publish: jest.fn() };
+  const queue = { publish: jest.fn(), hasPendingJob: jest.fn() };
   const query = {
     addSelect: jest.fn().mockReturnThis(),
     innerJoin: jest.fn().mockReturnThis(),
@@ -88,6 +89,7 @@ describe('VideosService', () => {
             partSizeBytes: 64 * MIB,
             maxOpenUploads: 3,
             partUrlExpirationSeconds: 3600,
+            playbackUrlExpirationHours: 48,
           },
         },
       ],
@@ -299,6 +301,104 @@ describe('VideosService', () => {
       );
 
       expect(storage.deleteObject).not.toHaveBeenCalled();
+    });
+
+    describe('getVideo', () => {
+      const get = () => service.getVideo('user-1', PUBLIC_NAME);
+      const created_at = new Date('2026-12-23T12:00:00Z');
+
+      beforeEach(() => {
+        jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+        jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+        storage.signPublicReadUrl.mockResolvedValue('http://signed');
+        queue.hasPendingJob.mockResolvedValue(true);
+      });
+
+      it('should fail when the video is not found', async () => {
+        query.getOne.mockResolvedValue(null);
+
+        await expect(get()).rejects.toThrow(VideoNotFoundException);
+      });
+
+      it('should sign the thumbnail for 48 hours when it is ready', async () => {
+        givenVideo({
+          status: VideoStatus.READY,
+          thumbnail_key: 'video-1/thumbnails/default.jpg',
+          created_at,
+        });
+
+        const video = await get();
+
+        expect(video).toMatchObject({
+          thumbnail_url: 'http://signed',
+          failure: null,
+          created_at: '2026-12-23T12:00:00.000Z',
+        });
+        expect(storage.signPublicReadUrl).toHaveBeenCalledWith(
+          'video-1/thumbnails/default.jpg',
+          48 * 60 * 60,
+        );
+      });
+
+      it.each([
+        [VideoFailureType.SYSTEM, true],
+        [VideoFailureType.FILE, false],
+      ])(
+        'should tell whether a failure of type %s can be retried: %s',
+        async (failure_type, can_retry) => {
+          givenVideo({
+            status: VideoStatus.FAILED,
+            failure_type,
+            failure_reason: 'The reason',
+            created_at,
+          });
+
+          const video = await get();
+
+          expect(video.failure).toEqual({ reason: 'The reason', can_retry });
+          expect(video.thumbnail_url).toBeNull();
+        },
+      );
+
+      it.each([VideoStatus.DRAFT, VideoStatus.READY, VideoStatus.FAILED])(
+        'should not look at the queue when the video is %s',
+        async (status) => {
+          givenVideo({ status, thumbnail_key: null, created_at });
+
+          await get();
+
+          expect(queue.hasPendingJob).not.toHaveBeenCalled();
+        },
+      );
+
+      it('should publish again only when the job is missing', async () => {
+        givenVideo({ status: VideoStatus.PROCESSING, created_at });
+
+        await get();
+        expect(queue.publish).not.toHaveBeenCalled();
+
+        queue.hasPendingJob.mockResolvedValue(false);
+        await get();
+        expect(queue.publish).toHaveBeenCalledWith('video-1');
+      });
+
+      it('should still answer when the queue is down', async () => {
+        givenVideo({ status: VideoStatus.PROCESSING, created_at });
+        queue.hasPendingJob.mockRejectedValue(
+          new ProcessingUnavailableException(),
+        );
+
+        await expect(get()).resolves.toMatchObject({
+          status: VideoStatus.PROCESSING,
+        });
+      });
+
+      it('should not hide an unexpected error', async () => {
+        givenVideo({ status: VideoStatus.PROCESSING, created_at });
+        queue.hasPendingJob.mockRejectedValue(new Error('a bug'));
+
+        await expect(get()).rejects.toThrow('a bug');
+      });
     });
 
     describe('completeUpload', () => {
