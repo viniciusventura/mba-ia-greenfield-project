@@ -14,7 +14,7 @@ In NestJS terms, this means:
 | **Configured libs** (JwtModule, CacheModule, ThrottlerModule) | Use real with test config | Use real | Use real |
 | **Side-effect deps** (email, external APIs) | Mock | Use real capture (Mailpit) or fake | Use real capture or fake |
 | **Database** (TypeORM repositories) | Mock in unit tests | Use real (Docker PostgreSQL) | Use real |
-| **Slow pure functions** (bcrypt hash) | Do NOT mock — use lower cost factor | Do NOT mock | Do NOT mock |
+| **Slow pure functions** (Argon2 hash) | Do NOT mock — hash once in `beforeAll` | Do NOT mock | Do NOT mock |
 
 ## When a Mock is Healthy
 

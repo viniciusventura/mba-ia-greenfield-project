@@ -14,6 +14,9 @@
 @confirmationToken = <token do e-mail de confirmacao>
 @resetToken = <token do e-mail de reset>
 
+# Vídeo criado pela requisição 10, capturado automaticamente
+@publicName = {{startUpload.response.body.$.public_name}}
+
 
 ###
 # ─────────────────────────────────────────────
@@ -118,3 +121,71 @@ Content-Type: {{contentType}}
   "token": "{{resetToken}}",
   "new_password": "new-password123"
 }
+
+
+###
+# ─────────────────────────────────────────────
+# VÍDEOS
+# O arquivo vai direto para o storage, em partes. Para enviar um vídeo de
+# verdade, do início ao fim: node scripts/upload-video.mjs <arquivo.mp4>
+# ─────────────────────────────────────────────
+
+### 10. Iniciar o envio — public_name capturado automaticamente
+# file_size é o tamanho exato do arquivo, em bytes. A resposta diz em quantas partes enviar
+# @name startUpload
+POST {{baseUrl}}/videos
+Authorization: Bearer {{accessToken}}
+Content-Type: {{contentType}}
+
+{
+  "file_name": "viagem praia.mp4",
+  "file_size": 671088640,
+  "mime_type": "video/mp4",
+  "title": "Viagem para a praia"
+}
+
+
+### 11. Obter os links para enviar as partes (até 100 por chamada)
+# Envie os bytes de cada parte com PUT para o link dela, sem token
+POST {{baseUrl}}/videos/{{publicName}}/upload/part-urls
+Authorization: Bearer {{accessToken}}
+Content-Type: {{contentType}}
+
+{
+  "part_numbers": [1, 2]
+}
+
+
+### 12. Ver as partes que já chegaram — para retomar um envio interrompido
+GET {{baseUrl}}/videos/{{publicName}}/upload
+Authorization: Bearer {{accessToken}}
+
+
+### 13. Concluir o envio — inicia o processamento
+POST {{baseUrl}}/videos/{{publicName}}/upload/complete
+Authorization: Bearer {{accessToken}}
+
+
+### 14. Cancelar o envio — só antes de concluir
+DELETE {{baseUrl}}/videos/{{publicName}}/upload
+Authorization: Bearer {{accessToken}}
+
+
+### 15. Consultar o vídeo — repita para acompanhar o processamento
+GET {{baseUrl}}/videos/{{publicName}}
+Authorization: Bearer {{accessToken}}
+
+
+### 16. Processar de novo — só quando failure.can_retry é true
+POST {{baseUrl}}/videos/{{publicName}}/retry
+Authorization: Bearer {{accessToken}}
+
+
+### 17. Obter o link para assistir — só com o vídeo em ready
+GET {{baseUrl}}/videos/{{publicName}}/stream-url
+Authorization: Bearer {{accessToken}}
+
+
+### 18. Obter o link para baixar — só com o vídeo em ready
+GET {{baseUrl}}/videos/{{publicName}}/download-url
+Authorization: Bearer {{accessToken}}
