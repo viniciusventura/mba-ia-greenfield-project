@@ -931,5 +931,5 @@ Ordem linear de implementação: SI-03.1 → SI-03.2 → SI-03.3 → SI-03.4 →
 
 **Provas fora da suíte:**
 
-- [ ] Um arquivo de cerca de 10GB é enviado com a API respondendo durante todo o envio e sem aumento relevante de memória
+- [x] Um arquivo de cerca de 10GB é enviado com a API respondendo durante todo o envio e sem aumento relevante de memória
 - [x] Um clone novo sobe e processa um vídeo seguindo só o `README.md`

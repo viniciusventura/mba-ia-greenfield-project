@@ -1,6 +1,6 @@
 # phase-03-videos — Progress
 
-**Status:** in_progress
+**Status:** completed
 **SIs:** 16/16 completed
 
 ### SI-03.1 — Preparar storage, fila e configuração
@@ -157,7 +157,6 @@
 - **Observations:**
   - Um clone novo chegou a `ready` seguindo só o README. No Windows, a primeira subida demora: 5 minutos para as imagens, 6 no `npm install` e 5 até a API responder; o README avisa.
   - O guia de testes do projeto (`.claude/skills/testing-guide-nestjs-project`) tinha textos que não valiam mais (sufixo dos testes, variáveis, bcrypt); corrigidos.
-  - A prova com um arquivo de cerca de 10 GB ainda não foi feita.
 
 ### Revisão final (depois do SI-03.16)
 - **Observations:**
@@ -168,3 +167,11 @@
   - O FFmpeg não recebe mais as credenciais do worker.
   - O expurgo conta as 48 horas da última parte recebida (TD-12, decisão do responsável). O MinIO conta do início, conferido com um prazo de 25 s; por isso o dele passou a 30 dias.
   - Limites conhecidos: em um MP4 fragmentado, um erro `503` do storage no meio da leitura pode gravar uma duração menor; se juntar as partes passar de 60 s e a pessoa cancelar nesse intervalo, o arquivo pode ficar sem dono no storage.
+
+### Prova com 10 GB (depois da revisão final)
+- **Observations:**
+  - Um MP4 de exatamente 10 GiB (10737418240 bytes, 160 partes, 17 minutos), o maior tamanho aceito, foi enviado com `scripts/upload-video.mjs` em 3 min 22 s, no Windows com tudo na mesma máquina, e chegou a `ready` cerca de 2 s depois.
+  - A memória da API foi de 140 MB antes a no máximo 145 MB durante o envio, e pela rede dela passaram menos de 0,4 MB.
+  - A API respondeu a todas as 77 consultas feitas durante o envio: metade em até 9 ms, 95% em até 0,5 s e a mais lenta em 2,9 s.
+  - Uma parte falhou por tempo esgotado na conexão com o storage e foi reenviada sozinha pelo script. O arquivo baixado é idêntico ao enviado.
+  - Um arquivo de 15 GB é recusado com `VIDEO_TOO_LARGE` (413) em menos de 1 s, sem criar rascunho; um byte acima de 10 GiB também.
