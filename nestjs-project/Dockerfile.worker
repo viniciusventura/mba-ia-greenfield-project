@@ -1,0 +1,27 @@
+FROM node:25.6.0-slim AS build
+
+WORKDIR /home/node/app
+
+COPY package.json package-lock.json ./
+# With a slow network, a new build goes on from the packages already downloaded.
+RUN --mount=type=cache,target=/root/.npm npm ci --fetch-retries=5
+
+COPY . .
+RUN npm run build && npm prune --omit=dev
+
+FROM node:25.6.0-slim
+
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ffmpeg \
+  && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /home/node/app
+ENV NODE_ENV=production
+
+COPY --from=build /home/node/app/package.json ./
+COPY --from=build /home/node/app/node_modules ./node_modules
+COPY --from=build /home/node/app/dist ./dist
+
+USER node
+
+CMD ["node", "dist/worker"]

@@ -3,9 +3,10 @@
   "rootDir": ".",
   "testEnvironment": "node",
   "maxWorkers": 1,
+  "testTimeout": 60000,
   "testRegex": ".e2e-spec.ts$",
   "transform": {
     "^.+\\.(t|j)s$": "ts-jest"
   },
-  "setupFiles": ["dotenv/config"]
+  "setupFiles": ["dotenv/config", "<rootDir>/../src/test/setup-env.ts"]
 }

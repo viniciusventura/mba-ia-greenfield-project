@@ -8,9 +8,10 @@ import {
   createTestDataSource,
 } from '../test/create-test-data-source';
 import { User } from './entities/user.entity';
+import { Video } from '../videos/entities/video.entity';
 import { UsersService } from './users.service';
 
-const ALL_ENTITIES = [User, Channel, RefreshToken, VerificationToken];
+const ALL_ENTITIES = [User, Channel, Video, RefreshToken, VerificationToken];
 
 describe('UsersService (integration)', () => {
   let dataSource: DataSource;

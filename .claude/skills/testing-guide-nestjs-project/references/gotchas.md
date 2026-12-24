@@ -92,14 +92,7 @@ If Jest still hangs, use `--forceExit` as a last resort, but investigate the lea
 
 **Fix:** For a clean slate, either:
 - Drop and recreate the test database before the test suite
-- Use `dataSource.synchronize(true)` which drops all tables and recreates (destructive — only in tests)
-
-```typescript
-beforeAll(async () => {
-  await dataSource.initialize();
-  await dataSource.synchronize(true); // drop + recreate all tables
-});
-```
+- Drop only the tables the test manages and run the migrations, as `src/database/migrations.integration-spec.ts` does. Never use `dataSource.synchronize(true)`: it drops everything, and the tests share the development database
 
 ---
 
@@ -130,7 +123,7 @@ await dataSource.query(`DELETE FROM "${tableName}"`);
 
 **Rule of thumb:**
 - **E2E** (`*.e2e-spec.ts`): `imports: [AppModule]` → full app, real HTTP stack
-- **Integration** (`*.integration.spec.ts`): `imports: [TypeOrmModule.forRoot(...), TypeOrmModule.forFeature([Entity])]` + specific providers
+- **Integration** (`*.integration-spec.ts`): `imports: [TypeOrmModule.forRoot(...), TypeOrmModule.forFeature([Entity])]` + specific providers
 - **Unit** (`*.spec.ts`): `providers: [ServiceUnderTest, { provide: Dep, useValue: mock }]` — no module imports
 
 ---
@@ -159,9 +152,9 @@ jest.mock('./users.service');
 - Use transactions that rollback after each test (if feasible)
 - Use schema-per-test-file isolation (complex but fully parallel)
 
-For the `npm test` command, consider adding `--runInBand` when running integration tests:
+In this project both Jest configs set `maxWorkers: 1`, so the files already run one at a time. Do not run `npm test` and `npm run test:e2e` at the same time. Only the integration tests:
 ```bash
-npx jest --testPathPattern integration --runInBand
+npm run test:integration
 ```
 
 ---
@@ -182,14 +175,8 @@ This matches the existing `test/app.e2e-spec.ts` pattern and ensures type compat
 
 ---
 
-## 11. Bcrypt in tests — use lower cost factor
+## 11. Argon2 in tests
 
-**Problem:** `bcrypt.hash()` with the default cost factor (10-12) is intentionally slow. Running many tests that hash passwords slows down the suite significantly.
+**Problem:** hashing with Argon2 is slow on purpose. Hashing in every test slows down the suite.
 
-**Fix:** Use a lower cost factor in test environment:
-```typescript
-const SALT_ROUNDS = process.env.NODE_ENV === 'test' ? 1 : 12;
-await bcrypt.hash(password, SALT_ROUNDS);
-```
-
-Do NOT mock bcrypt — a lower cost factor is safe for tests and still exercises the real hashing code path.
+**Fix:** Do NOT mock Argon2. Hash once in `beforeAll` and reuse the value, as `src/auth/auth.service.spec.ts` does. When the password does not matter to the test, save any text, such as `'hashed'`.

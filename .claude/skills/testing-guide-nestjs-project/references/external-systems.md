@@ -18,7 +18,7 @@ How each external system is handled in tests. These strategies were confirmed wi
   port: Number(process.env.DB_PORT ?? 5432),
   username: process.env.DB_USERNAME ?? 'streamtube',
   password: process.env.DB_PASSWORD ?? 'streamtube',
-  database: process.env.DB_DATABASE ?? 'streamtube',
+  database: process.env.DB_NAME ?? 'streamtube',
   synchronize: true, // auto-create tables in test setup
 }
 ```
@@ -37,89 +37,59 @@ How each external system is handled in tests. These strategies were confirmed wi
 
 ---
 
-## Object Storage — Local Filesystem
+## Object Storage — Real MinIO (Docker)
 
-**Strategy:** Local filesystem storage in development and tests. S3 in production.
+**Strategy:** the real MinIO of `compose.yaml`, in a bucket of its own. There is no local filesystem adapter: signed URLs, parts and `Range` only exist in a real S3 storage.
 
-**Approach:**
-- The storage layer should use an abstraction (e.g., `StorageService` interface) that allows switching between local filesystem and S3
-- In tests, use the local filesystem adapter — no mocking needed
-- Use a temporary directory for test uploads: `os.tmpdir()` or a dedicated `test-uploads/` directory
-- Clean up test files in `afterAll`
+**Isolation:**
+- `src/test/setup-env.ts` sets `STORAGE_BUCKET=streamtube-test` and points the public endpoint to `minio:9000`, since the suites run inside the container
+- Use a random key per test and delete what was created. `cleanVideoStorage()` (`src/test/open-uploads.ts`) discards everything the videos of a test left, including open uploads. Call it before cleaning the tables
+- The database is the one used in development. With the worker container running, a purge test may rarely fail when it crosses the full hour: the real purge removes the same drafts. Run it again
+- Only the last part of an upload may be smaller than 5 MiB
 
-**Setup pattern:**
+**Integration test** (see `src/storage/storage.service.integration-spec.ts`):
 ```typescript
-// In test module setup
-{
-  provide: 'STORAGE_CONFIG',
-  useValue: {
-    driver: 'local',
-    basePath: path.join(os.tmpdir(), 'streamtube-test-uploads'),
-  },
-}
+module = await Test.createTestingModule({
+  imports: [
+    ConfigModule.forRoot({ isGlobal: true, load: [storageConfig] }),
+    StorageModule,
+  ],
+}).compile();
+await module.init(); // creates the bucket
+
+const url = await service.signPartUrl(key, uploadId, 1, body.length, 60);
+const response = await fetch(url, { method: 'PUT', body });
+expect(response.status).toBe(200);
 ```
 
-**Integration test:**
-```typescript
-import * as fs from 'fs';
-import * as path from 'path';
-import * as os from 'os';
-
-describe('StorageService (integration)', () => {
-  const testDir = path.join(os.tmpdir(), 'streamtube-test-uploads');
-
-  afterAll(() => {
-    fs.rmSync(testDir, { recursive: true, force: true });
-  });
-
-  it('should upload and retrieve a file', async () => {
-    const buffer = Buffer.from('test content');
-    const key = await storageService.upload(buffer, 'test.txt');
-
-    const retrieved = await storageService.get(key);
-    expect(retrieved.toString()).toBe('test content');
-  });
-});
-```
+**Unavailable storage:** override `storageConfig.KEY` with an address that does not answer, or `jest.spyOn` the `StorageService` in e2e tests.
 
 ---
 
-## Message Queue — Real (Docker)
+## Message Queue — Real BullMQ and Redis (Docker)
 
-**Strategy:** Real message broker in Docker. The specific technology is TBD per the architecture diagram (likely BullMQ with Redis or RabbitMQ).
+**Strategy:** the real Redis of `compose.yaml`, under a prefix of its own.
 
-**When the queue technology is chosen, configure:**
-- A queue broker service in `compose.yaml` (e.g., Redis for BullMQ, RabbitMQ for AMQP)
-- Test isolation: use dedicated test queues or clean queues between tests
-- For publisher tests: assert the job is enqueued with correct data
-- For consumer tests: submit a job and assert the processing outcome
+**Isolation:**
+- `src/test/setup-env.ts` sets `QUEUE_PREFIX=streamtube-test`, so the worker container never picks up a job published by a test
+- Clean with `await queue.obliterate({ force: true })`
 
-**Setup pattern (BullMQ example):**
+**Publisher tests:** assert the job in the queue (`src/queue/video-queue.service.integration-spec.ts`):
 ```typescript
-// In test module
-BullModule.forRoot({
-  connection: {
-    host: process.env.REDIS_HOST ?? 'localhost',
-    port: Number(process.env.REDIS_PORT ?? 6379),
-  },
-}),
-BullModule.registerQueue({ name: 'video-processing' }),
+const queue = module.get<Queue>(getQueueToken(QUEUES.VIDEO_PROCESSING), { strict: false });
+await service.publish(videoId);
+expect(await queue.getJob(videoId)).toBeDefined(); // the job id is the video id
 ```
 
-```typescript
-describe('VideoService (integration - queue)', () => {
-  it('should enqueue a processing job on upload', async () => {
-    await videoService.upload(videoData);
+**Consumer tests:** import `VideoProcessingModule` and call `module.init()`: the test itself becomes the worker. Publish a job and wait for the video to leave `processing` (`src/videos/processing/video.processor.integration-spec.ts`). For the whole flow, start `WorkerModule` next to the API (`test/videos-flow.e2e-spec.ts`).
 
-    const queue = module.get<Queue>(getQueueToken('video-processing'));
-    const jobs = await queue.getJobs(['waiting']);
-    expect(jobs).toHaveLength(1);
-    expect(jobs[0].data).toEqual(
-      expect.objectContaining({ videoId: expect.any(String) }),
-    );
-  });
-});
-```
+**Unavailable Redis:** `startRedisProxy()` (`src/test/redis-proxy.ts`) puts in front of Redis a proxy that the test can stop and start.
+
+---
+
+## FFmpeg — Real
+
+Installed in the image of `nestjs-api` for the tests. Generate small videos with `-f lavfi` instead of committing files, and raise the limit with `jest.setTimeout(30000)` in the suites that do so.
 
 ---
 
@@ -142,8 +112,8 @@ mailpit:
 // In mail module or config
 {
   transport: {
-    host: process.env.SMTP_HOST ?? 'localhost',
-    port: Number(process.env.SMTP_PORT ?? 1025),
+    host: process.env.MAIL_HOST ?? 'mailpit',
+    port: Number(process.env.MAIL_PORT ?? 1025),
   },
 }
 ```
@@ -153,14 +123,14 @@ mailpit:
 describe('MailService (integration)', () => {
   beforeEach(async () => {
     // Clear all captured emails via Mailpit API
-    await fetch('http://localhost:8025/api/v1/messages', { method: 'DELETE' });
+    await fetch('http://mailpit:8025/api/v1/messages', { method: 'DELETE' });
   });
 
   it('should send confirmation email', async () => {
     await mailService.sendConfirmation('user@test.com', 'token-123');
 
     // Query Mailpit API for captured emails
-    const response = await fetch('http://localhost:8025/api/v1/messages');
+    const response = await fetch('http://mailpit:8025/api/v1/messages');
     const data = await response.json();
 
     expect(data.messages).toHaveLength(1);
@@ -172,7 +142,7 @@ describe('MailService (integration)', () => {
 
 **Key points:**
 - Mailpit captures ALL emails — no mocking, no side effects
-- Use Mailpit's REST API (`http://localhost:8025/api/v1/messages`) to inspect sent emails
+- Use Mailpit's REST API (`http://mailpit:8025/api/v1/messages`) to inspect sent emails
 - Clear captured emails in `beforeEach` to ensure test isolation
 - Web UI at `http://localhost:8025` for manual debugging
 - Tests the full SMTP transport path — if the SMTP config is wrong, the test fails

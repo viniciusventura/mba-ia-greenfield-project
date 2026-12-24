@@ -12,6 +12,33 @@ services:
         condition: service_healthy
       mailpit:
         condition: service_started
+      minio:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Processes the videos. The code is inside the image: after changing it, run
+  # "docker compose up -d --build worker".
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    init: true
+    restart: unless-stopped
+    # Time to finish the current video. One cut short is processed again later.
+    stop_grace_period: 1m
+    env_file:
+      - .env.example
+      # Optional, and wins over the example.
+      - path: .env
+        required: false
+    depends_on:
+      db:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
   db:
     image: postgres:17
@@ -33,4 +60,39 @@ services:
       - "1025:1025"
       - "8025:8025"
 
+  # Object storage (S3-compatible). The official minio/minio image is no longer published.
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      - MINIO_ROOT_USER=streamtube
+      - MINIO_ROOT_PASSWORD=streamtube
+      # Only a safety net: the worker purges uploads 48h after their last part. MinIO counts from
+      # the start of the upload, so a short limit here would drop slow uploads still in progress.
+      - MINIO_API_STALE_UPLOADS_EXPIRY=720h
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
+  # Job queue. Persisted to disk and never evicts keys, so pending jobs survive a restart.
+  redis:
+    image: redis:8-alpine
+    command: redis-server --appendonly yes --maxmemory-policy noeviction
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  minio_data:
+  redis_data:
