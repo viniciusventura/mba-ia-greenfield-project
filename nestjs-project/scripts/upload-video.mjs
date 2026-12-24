@@ -8,7 +8,7 @@
  * Runs on the host, not in the container: the signed URLs point to this machine.
  * Needs Node 20 or later and no packages.
  */
-import { open, readFile, stat, writeFile } from 'node:fs/promises';
+import { open, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import https from 'node:https';
 import { tmpdir } from 'node:os';
@@ -49,7 +49,7 @@ async function login() {
     email: EMAIL,
     password: PASSWORD,
   });
-  const body = await response.json();
+  const body = await readBody(response);
   if (!response.ok) {
     throw new UploadError(
       `Could not log in as ${EMAIL}: ${body.message}.\n` +
@@ -97,8 +97,7 @@ async function api(method, path, body) {
     await login();
     response = await send(method, path, body);
   }
-  const text = await response.text();
-  const data = text ? JSON.parse(text) : undefined;
+  const data = await readBody(response);
   if (!response.ok) {
     throw new UploadError(
       [data?.message].flat().join('; ') || `HTTP ${response.status}`,
@@ -106,6 +105,18 @@ async function api(method, path, body) {
     );
   }
   return data;
+}
+
+async function readBody(response) {
+  const text = await response.text();
+  try {
+    return text ? JSON.parse(text) : undefined;
+  } catch {
+    throw new UploadError(
+      `${API_URL} answered something that is not from the API (HTTP ${response.status}). ` +
+        'Check STREAMTUBE_API_URL.',
+    );
+  }
 }
 
 async function readState() {
@@ -119,10 +130,13 @@ async function readState() {
 async function remember(key, publicName) {
   const state = await readState();
   // JSON leaves out what is undefined, so this also forgets.
-  await writeFile(STATE_PATH, JSON.stringify({ ...state, [key]: publicName }));
+  // Replaced at once, so an interruption never leaves half a file.
+  const newPath = `${STATE_PATH}.${process.pid}`;
+  await writeFile(newPath, JSON.stringify({ ...state, [key]: publicName }));
+  await rename(newPath, STATE_PATH);
 }
 
-/** Finds the upload this file left open, or starts a new one. */
+/** Finds the video this file was sent to, whatever its status, or starts a new one. */
 async function openUpload(file) {
   const publicName = (await readState())[file.key];
   if (publicName) {
@@ -142,8 +156,8 @@ async function openUpload(file) {
         console.log('The previous upload has expired. Starting again.');
         await api('DELETE', `/videos/${publicName}/upload`);
       }
-    } else if (video?.status === 'processing' || video?.failure?.can_retry) {
-      return { publicName, received: true, failed: video.status === 'failed' };
+    } else if (video) {
+      return { publicName, received: true, canRetry: video.failure?.can_retry };
     }
   }
 
@@ -351,7 +365,7 @@ async function main() {
   await login();
   const upload = await openUpload(file);
   const { publicName } = upload;
-  if (upload.failed) {
+  if (upload.canRetry) {
     console.log(`Processing ${publicName} again, without sending the file.`);
     await api('POST', `/videos/${publicName}/retry`);
   } else if (upload.received) {
@@ -381,7 +395,6 @@ async function main() {
     await remember(file.key, undefined);
     throw new UploadError(video.failure.reason);
   }
-  await remember(file.key, undefined);
 
   const watch = await api('GET', `/videos/${publicName}/stream-url`);
   const download = await api('GET', `/videos/${publicName}/download-url`);
@@ -398,6 +411,8 @@ async function main() {
       `Thumbnail:\n${video.thumbnail_url}`,
     ].join('\n'),
   );
+  // Only now: if interrupted before, the next run gives the links.
+  await remember(file.key, undefined);
 }
 
 async function describeFile(path) {
@@ -425,6 +440,9 @@ function megabytes(bytes) {
 }
 
 function reasonOf(error) {
+  if (error.name === 'TimeoutError') {
+    return `no answer in ${API_TIMEOUT_MS / 1000} seconds`;
+  }
   return (
     error.code ?? error.cause?.code ?? error.cause?.message ?? error.message
   );
