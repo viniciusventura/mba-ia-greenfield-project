@@ -143,6 +143,7 @@ These settings are required in `package.json` (jest config) and `test/jest-e2e.j
 
 - `setupFiles: ["dotenv/config", ".../src/test/setup-env.ts"]` — the second one gives the tests their own queue prefix and bucket. Without the first, `.env` is not loaded inside the Jest process. `DB_HOST`, `JWT_SECRET`, etc. fall back to undefined or to the host's `localhost`, breaking container-to-container DNS.
 - `testRegex: '.*\\.(spec|integration-spec)\\.ts$'` — covers both unit (`*.spec.ts`) and integration (`*.integration-spec.ts`) suffixes.
+- `testTimeout: 60000` — on Docker Desktop for Windows, loading the modules from the shared folder for the first suite takes longer than the 5 s Jest gives by default, and all its tests would fail.
 
 Do not add new test-file suffixes; if a new test type is needed, update the regex deliberately.
 

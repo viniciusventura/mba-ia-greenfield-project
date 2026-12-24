@@ -360,7 +360,7 @@ Entregar no backend o upload de vídeos de até 10GB direto ao storage, com pré
 
 | Artifact | Layer | Test file |
 |----------|-------|-----------|
-| `WorkerModule` | Unit: compilação | `src/worker.module.spec.ts` |
+| `WorkerModule` | Integração: compilação | `src/worker.module.integration-spec.ts` |
 
 **Dependencies:** SI-03.10
 

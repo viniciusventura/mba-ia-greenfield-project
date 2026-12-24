@@ -165,7 +165,7 @@ docker compose exec nestjs-api npm run test:e2e       # end-to-end (HTTP via sup
 docker compose exec nestjs-api npm run test:cov       # cobertura
 ```
 
-Sufixos: `*.spec.ts` (unitário), `*.integration-spec.ts` (integração com banco, MinIO, Redis e FFmpeg reais), `*.e2e-spec.ts` (end-to-end). Todos rodam em sequência (`maxWorkers: 1`), porque dividem o mesmo banco: não rode as duas suítes ao mesmo tempo.
+Sufixos: `*.spec.ts` (unitário), `*.integration-spec.ts` (integração com banco, MinIO, Redis e FFmpeg reais), `*.e2e-spec.ts` (end-to-end). Todos rodam em sequência (`maxWorkers: 1`), porque dividem o mesmo banco: não rode as duas suítes ao mesmo tempo. No Windows, em um clone novo, levam cerca de 6 e 3 minutos.
 
 ### Frontend (Vitest + Playwright)
 
