@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 14/16 completed
+**SIs:** 15/16 completed
 
 ### SI-03.1 — Preparar storage, fila e configuração
 - **Status:** completed
@@ -143,9 +143,13 @@
   - O arquivo baixado é idêntico ao enviado, com o nome original, acentos incluídos.
 
 ### SI-03.15 — Provar o fluxo completo
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 387/387 passing (unit e integração), 140/140 e2e; `test/videos-flow.e2e-spec.ts` novo e 2 testes novos do `openapi.json`
+- **Observations:**
+  - O `openapi.json` era exportado sem os campos de entrada das rotas, inclusive os de login, porque o `ts-node` não aplica o plugin do Swagger. `openapi:export` agora compila antes, e um teste confere o arquivo versionado.
+  - O script envia as partes com `node:http`, e não com `fetch`, que ficava parado por minutos quando a conexão morria ou o storage recusava a parte. Ele desiste após 30 s sem avanço e tenta de novo.
+  - Conferido no Windows com um vídeo de 2,2 GB (35 partes): script morto após 10 partes, nova execução enviou só as 25 restantes, com o MinIO reiniciado no meio, links de 3 s e login de 8 s; o vídeo chegou a `ready` e o arquivo baixado é idêntico.
+  - No Docker Desktop para Windows, reiniciar o MinIO durante um envio pode travar a porta 9000 por `localhost` (IPv6). Por `127.0.0.1` ela continua respondendo, então `STORAGE_PUBLIC_ENDPOINT` passou a usá-lo (decisão do responsável).
 
 ### SI-03.16 — Atualizar a documentação
 - **Status:** pending

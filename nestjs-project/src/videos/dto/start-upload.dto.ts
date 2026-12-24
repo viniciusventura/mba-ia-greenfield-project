@@ -1,3 +1,4 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
   IsInt,
@@ -31,6 +32,7 @@ export class StartUploadDto {
    * Size of the file in bytes, up to 10737418240 (10 GiB).
    * @example 671088640
    */
+  @ApiProperty({ type: 'integer' })
   @IsInt()
   @Min(1)
   file_size: number;

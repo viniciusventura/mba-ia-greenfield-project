@@ -110,6 +110,70 @@ describe('exportSpec (integration)', () => {
     }
   });
 
+  // Keyed by route, with the documented status codes.
+  const responsesOf = (spec: Record<string, unknown>) => {
+    const paths = spec.paths as Record<
+      string,
+      Record<string, { responses: object }>
+    >;
+    return Object.fromEntries(
+      Object.entries(paths).flatMap(([path, methods]) =>
+        Object.entries(methods).map(([method, { responses }]) => [
+          `${method.toUpperCase()} ${path}`,
+          Object.keys(responses).sort(),
+        ]),
+      ),
+    );
+  };
+
+  it('documents the 9 video endpoints with their responses', () => {
+    const videos = Object.entries(responsesOf(document)).filter(([route]) =>
+      route.includes('/videos'),
+    );
+
+    expect(Object.fromEntries(videos)).toEqual({
+      'POST /videos': ['201', '400', '401', '409', '413', '415', '503'],
+      'GET /videos/{publicName}': ['200', '401', '404'],
+      'GET /videos/{publicName}/stream-url': ['200', '401', '404', '409'],
+      'GET /videos/{publicName}/download-url': ['200', '401', '404', '409'],
+      'POST /videos/{publicName}/retry': ['202', '401', '404', '409', '503'],
+      'POST /videos/{publicName}/upload/part-urls': [
+        ...['200', '400', '401', '404', '409'],
+      ],
+      'GET /videos/{publicName}/upload': [
+        ...['200', '401', '404', '409', '410', '503'],
+      ],
+      'DELETE /videos/{publicName}/upload': [
+        ...['204', '401', '404', '409', '503'],
+      ],
+      'POST /videos/{publicName}/upload/complete': [
+        ...['202', '401', '404', '409', '410', '503'],
+      ],
+    });
+  });
+
+  // `npm run openapi:export` updates the committed file.
+  it('has the same endpoints as the committed openapi.json, which has the request fields', () => {
+    const committed = JSON.parse(
+      readFileSync('openapi.json', 'utf-8'),
+    ) as typeof document;
+
+    expect(responsesOf(committed)).toEqual(responsesOf(document));
+    const { schemas } = committed.components as {
+      schemas: Record<string, { properties: object }>;
+    };
+    expect(Object.keys(schemas.StartUploadDto.properties)).toEqual([
+      'file_size',
+      'file_name',
+      'mime_type',
+      'title',
+    ]);
+    expect(Object.keys(schemas.LoginDto.properties)).toEqual([
+      'email',
+      'password',
+    ]);
+  });
+
   it('all auth endpoints have a non-empty summary', () => {
     const paths = document.paths as Record<
       string,
