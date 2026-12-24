@@ -228,6 +228,15 @@ describe('MediaService (integration)', () => {
           half(await convert('indexed.mp4', ['-movflags', '+faststart'])),
       ],
       [
+        'a WebM without any frame',
+        UNUSABLE,
+        async () =>
+          (await generate('empty.webm', [...picture(1), ...VP8])).subarray(
+            0,
+            400,
+          ),
+      ],
+      [
         'an MP4 in an old codec',
         UNPLAYABLE,
         () => generate('old.mp4', [...picture(1), '-c:v', 'mpeg4']),

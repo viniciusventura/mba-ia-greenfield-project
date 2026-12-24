@@ -1,7 +1,6 @@
 import { Test } from '@nestjs/testing';
-import type { VideoMetadata } from '../videos/entities/video.entity';
 import { MediaFileError } from './media-file.error';
-import { MediaService } from './media.service';
+import { MediaService, type VideoMetadata } from './media.service';
 
 const mockRunProgram = jest.fn();
 
@@ -228,6 +227,31 @@ describe('MediaService', () => {
     });
   });
 
+  it('should protect the server from the files of strangers', async () => {
+    process.env.MEDIA_TEST_SECRET = 'secret';
+    givenProbe([videoStream]);
+    const info = await service.inspect(URL);
+    mockRunProgram.mockResolvedValue(output('image'));
+    await service.captureThumbnail(URL, info);
+    delete process.env.MEDIA_TEST_SECRET;
+
+    const calls = mockRunProgram.mock.calls as [
+      string,
+      string[],
+      { env: object },
+    ][];
+    expect(calls).toHaveLength(3);
+    for (const [, args, options] of calls) {
+      const valueOf = (name: string) => args[args.indexOf(name) + 1];
+      expect(valueOf('-format_whitelist')).toBe('mov');
+      expect(valueOf('-protocol_whitelist')).toBe('http,https,tcp,tls');
+      expect(args.indexOf('-protocol_whitelist')).toBeLessThan(
+        args.indexOf('-i'),
+      );
+      expect(Object.keys(options.env)).toEqual(['PATH']);
+    }
+  });
+
   describe('captureThumbnail', () => {
     const info = {
       duration_seconds: 60,
@@ -285,6 +309,7 @@ describe('MediaService', () => {
     it.each([
       ['FFmpeg is missing', { code: 'ENOENT' }],
       ['FFmpeg takes too long', { code: null, killed: true }],
+      ['FFmpeg is stopped', { code: null, killed: false, signal: 'SIGKILL' }],
       [
         'the read fails',
         {
@@ -301,6 +326,18 @@ describe('MediaService', () => {
 
       expect(error).toBeInstanceOf(Error);
       expect(error).not.toBeInstanceOf(MediaFileError);
+    });
+
+    it.each([
+      ['timeout', { code: null, killed: true, signal: 'SIGKILL' }],
+      ['SIGSEGV', { code: null, killed: false, signal: 'SIGSEGV' }],
+      ['ENOENT', { code: 'ENOENT' }],
+    ])('should tell %s as the reason', async (reason, failure) => {
+      mockRunProgram.mockRejectedValue(failure);
+
+      await expect(service.inspect(URL)).rejects.toThrow(
+        `ffprobe did not finish (${reason})`,
+      );
     });
 
     it('should not reveal the signed URL in the error', async () => {

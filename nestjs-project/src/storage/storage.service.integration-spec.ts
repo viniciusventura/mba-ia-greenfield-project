@@ -1,7 +1,11 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { type AddressInfo, createServer } from 'node:net';
-import { ListPartsCommand, S3Client } from '@aws-sdk/client-s3';
+import {
+  DeleteBucketCommand,
+  ListPartsCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
 import { Logger } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { Test, type TestingModule } from '@nestjs/testing';
@@ -300,7 +304,44 @@ describe('StorageService (integration)', () => {
     });
   });
 
+  it('should give more time to join the parts of a large file', async () => {
+    const timeout = jest.spyOn(AbortSignal, 'timeout');
+    const uploadId = await service.createUpload(key, 'video/mp4');
+    await sendPart(uploadId, 1, Buffer.from('part one'));
+    const parts = await service.listParts(key, uploadId);
+    timeout.mockClear();
+
+    await service.completeUpload(key, uploadId, parts);
+
+    expect(timeout.mock.calls).toEqual([[60_000]]);
+  });
+
   describe('bucket setup', () => {
+    it('should create the bucket when it does not exist, without public access', async () => {
+      const log = jest
+        .spyOn(Logger.prototype, 'log')
+        .mockImplementation(() => {});
+      const bucket = `streamtube-test-${randomUUID()}`;
+      const other = await createModule({ bucket });
+      const otherService = other.get(StorageService);
+
+      await otherService.onModuleInit();
+      await otherService.onModuleInit();
+
+      const created = log.mock.calls.filter(
+        ([message]) => message === `Bucket "${bucket}" created`,
+      );
+      expect(created).toHaveLength(1);
+      await otherService.putObject('file', Buffer.from('file'), 'text/plain');
+      const url = await otherService.signInternalReadUrl('file', EXPIRES_IN);
+      expect((await fetch(url)).status).toBe(200);
+      expect((await fetch(url.split('?')[0])).status).toBe(403);
+
+      await otherService.deleteObject('file');
+      await client.send(new DeleteBucketCommand({ Bucket: bucket }));
+      await other.close();
+    });
+
     it('should keep the files when the application starts again', async () => {
       await service.putObject(key, Buffer.from('kept'), 'video/mp4');
 

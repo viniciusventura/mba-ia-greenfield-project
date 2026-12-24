@@ -34,6 +34,11 @@ import { VideosService } from './videos.service';
 @ApiBearerAuth('access-token')
 // The default limit protects the login; checking the status of a video needs more.
 @Throttle({ default: { limit: () => videosConfig().requestsPerMinute } })
+@ApiResponse({
+  status: 429,
+  description: 'Too many calls in the last minute (60 per route by default)',
+  schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
+})
 @Controller('videos')
 export class VideosController {
   constructor(private readonly videosService: VideosService) {}
@@ -61,12 +66,13 @@ export class VideosController {
   })
   @ApiResponse({
     status: 409,
-    description: 'The user already has 3 uploads in progress',
+    description:
+      'The user reached the limit of uploads in progress (3 by default)',
     schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
   })
   @ApiResponse({
     status: 413,
-    description: 'The file is larger than 10 GiB',
+    description: 'The file is larger than the maximum (10 GiB by default)',
     schema: { $ref: getSchemaPath(ApiErrorEnvelope) },
   })
   @ApiResponse({

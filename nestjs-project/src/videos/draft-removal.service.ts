@@ -29,9 +29,10 @@ export class DraftRemovalService {
       }
       // A completion that did not finish may have left files, and the storage
       // accepts an abort even then. The row is held meanwhile, so no other
-      // completion can start using them.
-      await this.storageService.deleteObject(video.storage_key);
+      // completion can start using them. The video goes last: if the image cannot
+      // be removed, the draft is kept with its file.
       await this.storageService.deleteObject(thumbnailKey(video.id));
+      await this.storageService.deleteObject(video.storage_key);
       return true;
     });
   }

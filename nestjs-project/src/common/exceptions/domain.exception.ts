@@ -96,11 +96,12 @@ export class UnsupportedVideoFormatException extends DomainException {
 }
 
 export class VideoTooLargeException extends DomainException {
-  constructor() {
+  constructor(maxSizeBytes: number) {
+    const maxSizeGb = Number((maxSizeBytes / 1024 ** 3).toFixed(1));
     super(
       'VIDEO_TOO_LARGE',
       413,
-      'Video is too large. The maximum size is 10GB',
+      `Video is too large. The maximum size is ${maxSizeGb}GB`,
     );
   }
 }
@@ -144,8 +145,14 @@ export class UploadSizeMismatchException extends DomainException {
 }
 
 export class VideoNotReadyException extends DomainException {
-  constructor() {
-    super('VIDEO_NOT_READY', 409, 'This video is not ready yet');
+  constructor(hasFailed: boolean) {
+    super(
+      'VIDEO_NOT_READY',
+      409,
+      hasFailed
+        ? 'This video could not be processed, so it cannot be watched or downloaded'
+        : 'This video is not ready yet',
+    );
   }
 }
 

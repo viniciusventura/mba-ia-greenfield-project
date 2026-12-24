@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { getQueueToken } from '@nestjs/bullmq';
-import type { INestApplication } from '@nestjs/common';
+import { type INestApplication, Logger } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test, type TestingModule } from '@nestjs/testing';
 import type { Queue } from 'bullmq';
@@ -17,7 +17,7 @@ import { cleanAllTables } from '../src/test/create-test-data-source';
 import { cleanVideoStorage } from '../src/test/open-uploads';
 import { UsersService } from '../src/users/users.service';
 import type { VideoResponseDto } from '../src/videos/dto/video-response.dto';
-import { Video, VideoStatus } from '../src/videos/entities/video.entity';
+import { VideoStatus } from '../src/videos/entities/video.entity';
 import { WorkerModule } from '../src/worker.module';
 import { createApp } from './create-app';
 
@@ -65,12 +65,6 @@ describe('Video flow (e2e)', () => {
 
   afterAll(async () => {
     await worker?.close();
-    const videos = await dataSource.getRepository(Video).find();
-    await Promise.all(
-      videos
-        .filter((video) => video.thumbnail_key)
-        .map((video) => storage.deleteObject(video.thumbnail_key!)),
-    );
     await cleanVideoStorage(dataSource, storage);
     await cleanAllTables(dataSource);
     await queue.obliterate({ force: true });
@@ -233,5 +227,53 @@ describe('Video flow (e2e)', () => {
     );
     const downloaded = await download(url);
     expect(downloaded.equals(file)).toBe(true);
+  });
+
+  it('should make a video ready after a failure of ours, without sending it again', async () => {
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+    const { public_name: publicName, part_count: partCount } = await call<{
+      public_name: string;
+      part_count: number;
+    }>('post', '/videos', 201, {
+      file_name: 'viagem.mp4',
+      file_size: file.length,
+      mime_type: 'video/mp4',
+    });
+    await sendParts(
+      publicName,
+      Array.from({ length: partCount }, (_, index) => index + 1),
+    );
+    // The worker cannot reach the storage in any of its attempts.
+    const outage = jest
+      .spyOn(
+        worker.get(StorageService, { strict: false }),
+        'signInternalReadUrl',
+      )
+      .mockResolvedValue('http://127.0.0.1:1/video');
+
+    await call('post', `/videos/${publicName}/upload/complete`, 202);
+    // Without the pauses between the attempts.
+    const hurry = setInterval(() => void queue.promoteJobs(), 100);
+    const failed = await waitForProcessing(publicName);
+    clearInterval(hurry);
+
+    expect(outage).toHaveBeenCalledTimes(3);
+    expect(failed).toMatchObject({
+      status: 'failed',
+      failure: {
+        reason: 'Processing failed due to an internal error',
+        can_retry: true,
+      },
+    });
+
+    outage.mockRestore();
+    await call('post', `/videos/${publicName}/retry`, 202);
+
+    expect(await waitForProcessing(publicName)).toMatchObject({
+      status: 'ready',
+      failure: null,
+    });
+    jest.restoreAllMocks();
   });
 });

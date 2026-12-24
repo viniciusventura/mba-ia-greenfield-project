@@ -70,6 +70,7 @@ describe('VideosService', () => {
     storage.abortUpload.mockResolvedValue(undefined);
     storage.completeUpload.mockResolvedValue(undefined);
     queue.publish.mockResolvedValue(undefined);
+    queue.hasPendingJob.mockResolvedValue(false);
     manager.delete.mockResolvedValue({ affected: 1 });
     videoRepository.update.mockResolvedValue({ affected: 1 });
 
@@ -290,10 +291,38 @@ describe('VideosService', () => {
 
       await service.cancelUpload('user-1', PUBLIC_NAME);
 
-      expect(storage.deleteObject).toHaveBeenCalledWith(
+      // The video last: without it, a draft kept by an error could not go on.
+      expect(storage.deleteObject.mock.calls).toEqual([
+        ['video-1/thumbnails/default.jpg'],
+        ['video-1/videos/original'],
+      ]);
+      expect(manager.delete).toHaveBeenCalledTimes(1);
+    });
+
+    it('should keep the video when its thumbnail cannot be removed', async () => {
+      givenVideo();
+      storage.abortUpload.mockResolvedValue(undefined);
+      storage.deleteObject.mockRejectedValueOnce(new Error('no storage'));
+
+      await expect(service.cancelUpload('user-1', PUBLIC_NAME)).rejects.toThrow(
+        'no storage',
+      );
+
+      expect(storage.deleteObject).not.toHaveBeenCalledWith(
         'video-1/videos/original',
       );
-      expect(manager.delete).toHaveBeenCalledTimes(1);
+    });
+
+    it('should report a video cancelled meanwhile as not found', async () => {
+      givenVideo();
+      query.getOne
+        .mockResolvedValueOnce(await query.getOne())
+        .mockResolvedValue(null);
+      manager.delete.mockResolvedValue({ affected: 0 });
+
+      await expect(service.cancelUpload('user-1', PUBLIC_NAME)).rejects.toThrow(
+        VideoNotFoundException,
+      );
     });
 
     it('should keep the file when the upload was completed meanwhile', async () => {
@@ -363,15 +392,23 @@ describe('VideosService', () => {
 
         expect(storage.signPublicReadUrl).not.toHaveBeenCalled();
       });
+
+      it('should not ask to wait for a video that failed', async () => {
+        givenVideo({ status: VideoStatus.FAILED });
+
+        await expect(calls[0][1]()).rejects.toThrow('could not be processed');
+      });
     });
 
     describe('getVideo', () => {
       const get = () => service.getVideo('user-1', PUBLIC_NAME);
       const created_at = new Date('2026-12-23T12:00:00Z');
+      let logWarning: jest.SpyInstance;
 
       beforeEach(() => {
-        jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
-        jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+        logWarning = jest
+          .spyOn(Logger.prototype, 'warn')
+          .mockImplementation(() => {});
         storage.signPublicReadUrl.mockResolvedValue('http://signed');
         queue.hasPendingJob.mockResolvedValue(true);
       });
@@ -438,10 +475,14 @@ describe('VideosService', () => {
 
         await get();
         expect(queue.publish).not.toHaveBeenCalled();
+        expect(logWarning).not.toHaveBeenCalled();
 
         queue.hasPendingJob.mockResolvedValue(false);
         await get();
         expect(queue.publish).toHaveBeenCalledWith('video-1');
+        expect(logWarning).toHaveBeenCalledWith(
+          'Video video-1 had no job and was published again',
+        );
       });
 
       it('should still answer when the queue is down', async () => {
@@ -453,6 +494,9 @@ describe('VideosService', () => {
         await expect(get()).resolves.toMatchObject({
           status: VideoStatus.PROCESSING,
         });
+        expect(logWarning).toHaveBeenCalledWith(
+          'Could not check the job of video video-1',
+        );
       });
 
       it('should not hide an unexpected error', async () => {
@@ -545,6 +589,39 @@ describe('VideosService', () => {
         expect(videoRepository.update).toHaveBeenLastCalledWith(
           { id: 'video-1', status: VideoStatus.PROCESSING },
           { status: VideoStatus.DRAFT, upload_id: 'upload-1' },
+        );
+      });
+
+      it('should succeed when another call managed to publish the job', async () => {
+        queue.publish.mockRejectedValue(new ProcessingUnavailableException());
+        queue.hasPendingJob.mockResolvedValue(true);
+
+        await expect(complete()).resolves.toMatchObject({
+          status: VideoStatus.PROCESSING,
+        });
+
+        expect(videoRepository.update).toHaveBeenCalledTimes(1);
+      });
+
+      it('should keep the original error when it cannot return to draft', async () => {
+        const logError = jest
+          .spyOn(Logger.prototype, 'error')
+          .mockImplementation(() => {});
+        queue.publish.mockRejectedValue(new ProcessingUnavailableException());
+        queue.hasPendingJob.mockRejectedValue(
+          new ProcessingUnavailableException(),
+        );
+        videoRepository.update
+          .mockResolvedValueOnce({ affected: 1 })
+          .mockRejectedValueOnce(new Error('no database'));
+
+        await expect(complete()).rejects.toThrow(
+          ProcessingUnavailableException,
+        );
+
+        expect(logError).toHaveBeenCalledWith(
+          'Could not restore video video-1',
+          expect.any(Error),
         );
       });
 

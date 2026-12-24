@@ -1,7 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { Injectable } from '@nestjs/common';
-import type { VideoMetadata } from '../videos/entities/video.entity';
 import { MediaFileError } from './media-file.error';
 import {
   MEDIA_FILE_PROBLEMS,
@@ -23,6 +22,14 @@ const INVALID_DATA = -1094995529;
 
 const HEADER_BYTES = 64;
 const MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
+
+export interface VideoMetadata {
+  container: string;
+  video_codec: string;
+  audio_codec: string | null;
+  frame_rate: number | null;
+  bit_rate: number | null;
+}
 
 export interface MediaInfo {
   duration_seconds: number;
@@ -195,7 +202,10 @@ export class MediaService {
       url,
     );
     const output = JSON.parse(stdout.toString() || '{}') as ProbeOutput;
-    if (output.error?.code === INVALID_DATA) {
+    // A WebM that ends before its first frame is reported as a read error.
+    const isCutShort =
+      output.error !== undefined && stderr.includes('File ended prematurely');
+    if (output.error?.code === INVALID_DATA || isCutShort) {
       return this.rejectFile(url);
     }
     if (output.error || !output.format) {
@@ -275,6 +285,8 @@ export class MediaService {
         ['-v', 'error', ...args],
         {
           encoding: 'buffer',
+          // It reads files from strangers, so it gets none of our credentials.
+          env: { PATH: process.env.PATH },
           timeout: MEDIA_TIMEOUT_MS.PROGRAM,
           killSignal: 'SIGKILL',
           maxBuffer: MAX_OUTPUT_BYTES,
@@ -282,8 +294,10 @@ export class MediaService {
       );
       return { succeeded: true, stdout, stderr: clean(stderr.toString()) };
     } catch (error) {
-      const { code, stdout, stderr } = error as {
+      const { code, killed, signal, stdout, stderr } = error as {
         code?: number | string | null;
+        killed?: boolean;
+        signal?: string | null;
         stdout: Buffer;
         stderr: Buffer;
       };
@@ -291,7 +305,8 @@ export class MediaService {
       if (typeof code === 'number') {
         return { succeeded: false, stdout, stderr: clean(stderr.toString()) };
       }
-      throw new Error(`${program} did not finish (${code ?? 'timeout'})`);
+      const reason = killed ? 'timeout' : (code ?? signal);
+      throw new Error(`${program} did not finish (${reason})`);
     }
   }
 }

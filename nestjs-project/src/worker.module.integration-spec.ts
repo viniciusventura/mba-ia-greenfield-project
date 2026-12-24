@@ -7,6 +7,7 @@ import { AppModule } from './app.module';
 import { QUEUES } from './queue/queue.constants';
 import { VideoQueueService } from './queue/video-queue.service';
 import { StorageService } from './storage/storage.service';
+import { UploadPurgeProcessor } from './videos/maintenance/upload-purge.processor';
 import { VideoProcessingService } from './videos/processing/video-processing.service';
 import { VideoProcessor } from './videos/processing/video.processor';
 import { WorkerModule } from './worker.module';
@@ -63,10 +64,11 @@ describe('WorkerModule (integration)', () => {
     expect(events).toEqual(['processed', 'closed']);
   });
 
-  it('should be the only one to consume the queue, and not the API', async () => {
+  it('should be the only one to consume the queues, and not the API', async () => {
     const { module: api, queue } = await start(AppModule);
 
     expect(() => api.get(VideoProcessor, { strict: false })).toThrow();
+    expect(() => api.get(UploadPurgeProcessor, { strict: false })).toThrow();
 
     await queue.obliterate({ force: true });
   });

@@ -29,6 +29,10 @@ export class VideoProcessingService {
   /** Fails only with problems that are ours, which are worth another attempt. */
   async process(videoId: string): Promise<void> {
     const video = await this.videoRepository.findOneBy({ id: videoId });
+    if (!video) {
+      // An earlier attempt may have stored the image and failed to remove it.
+      await this.storageService.deleteObject(thumbnailKey(videoId));
+    }
     if (video?.status !== VideoStatus.PROCESSING) {
       this.logger.warn(`Video ${videoId} is not waiting to be processed`);
       return;

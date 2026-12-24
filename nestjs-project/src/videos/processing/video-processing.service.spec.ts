@@ -94,6 +94,14 @@ describe('VideoProcessingService', () => {
     expect(repository.update).not.toHaveBeenCalled();
   });
 
+  it('should remove the thumbnail an earlier attempt left of a removed video', async () => {
+    repository.findOneBy.mockResolvedValue(null);
+
+    await service.process(VIDEO_ID);
+
+    expect(storage.deleteObject).toHaveBeenCalledWith(THUMBNAIL_KEY);
+  });
+
   it.each([
     ['inspecting', media.inspect],
     ['capturing the thumbnail', media.captureThumbnail],

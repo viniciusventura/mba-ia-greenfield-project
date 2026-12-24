@@ -1,6 +1,7 @@
 import { envValidationSchema } from './env.validation';
 import queueConfig from './queue.config';
 import storageConfig from './storage.config';
+import videosConfig from './videos.config';
 
 const requiredEnv = {
   DB_USERNAME: 'user',
@@ -68,6 +69,7 @@ describe('envValidationSchema — storage, queue and videos', () => {
       VIDEO_PART_SIZE_BYTES: 64 * 1024 ** 2,
       VIDEO_MAX_OPEN_UPLOADS: 3,
       VIDEO_REQUESTS_PER_MINUTE: 60,
+      VIDEO_PART_URL_EXPIRATION_SECONDS: 3600,
       VIDEO_PLAYBACK_URL_EXPIRATION_HOURS: 48,
       VIDEO_ABANDONED_UPLOAD_HOURS: 48,
     });
@@ -75,11 +77,50 @@ describe('envValidationSchema — storage, queue and videos', () => {
 
   it.each([
     ['VIDEO_PART_SIZE_BYTES', '5242879'],
+    ['VIDEO_PART_SIZE_BYTES', '2147483648'],
+    ['STORAGE_ENDPOINT', 'minio:9000'],
+    ['STORAGE_PUBLIC_ENDPOINT', 'localhost:9000'],
     ['VIDEO_PLAYBACK_URL_EXPIRATION_HOURS', '169'],
     ['VIDEO_MAX_OPEN_UPLOADS', '0'],
   ])('should reject %s=%s', (key, value) => {
     const { error } = validate({ [key]: value });
     expect(error?.message).toContain(key);
+  });
+
+  it('should refuse sizes that lead to more parts than S3 accepts', () => {
+    const sizes = (partSize: number) => ({
+      VIDEO_MAX_SIZE_BYTES: String(partSize * 10_000),
+      VIDEO_PART_SIZE_BYTES: String(5 * 1024 ** 2),
+    });
+
+    expect(validate(sizes(5 * 1024 ** 2)).error).toBeUndefined();
+    expect(validate(sizes(5 * 1024 ** 2 + 1)).error?.message).toContain(
+      'VIDEO_PART_SIZE_BYTES is too small',
+    );
+  });
+
+  it('should use the same limits in the validation and in the configuration', () => {
+    const names = Object.keys(process.env).filter((name) =>
+      name.startsWith('VIDEO_'),
+    );
+    const configured = Object.fromEntries(
+      names.map((name) => [name, process.env[name]]),
+    );
+    names.forEach((name) => delete process.env[name]);
+
+    const config = videosConfig();
+
+    Object.assign(process.env, configured);
+    const value = validate({}).value as Record<string, number>;
+    expect(config).toEqual({
+      maxSizeBytes: value.VIDEO_MAX_SIZE_BYTES,
+      partSizeBytes: value.VIDEO_PART_SIZE_BYTES,
+      maxOpenUploads: value.VIDEO_MAX_OPEN_UPLOADS,
+      requestsPerMinute: value.VIDEO_REQUESTS_PER_MINUTE,
+      partUrlExpirationSeconds: value.VIDEO_PART_URL_EXPIRATION_SECONDS,
+      playbackUrlExpirationHours: value.VIDEO_PLAYBACK_URL_EXPIRATION_HOURS,
+      abandonedUploadHours: value.VIDEO_ABANDONED_UPLOAD_HOURS,
+    });
   });
 });
 

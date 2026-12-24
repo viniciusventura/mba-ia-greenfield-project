@@ -102,7 +102,20 @@ describe('Database migrations (integration)', () => {
   });
 
   it('should revert the videos migrations and remove their table and enums', async () => {
+    const videoColumns = async () => {
+      const rows = await dataSource.query<{ column_name: string }[]>(
+        `SELECT column_name FROM information_schema.columns
+         WHERE table_schema = 'public' AND table_name = 'videos'`,
+      );
+      return rows.map((row) => row.column_name);
+    };
+    expect(await videoColumns()).toContain('file_removed_at');
+
     await dataSource.undoLastMigration();
+
+    expect(await videoColumns()).toContain('status');
+    expect(await videoColumns()).not.toContain('file_removed_at');
+
     await dataSource.undoLastMigration();
 
     expect(await existingTables()).toEqual([

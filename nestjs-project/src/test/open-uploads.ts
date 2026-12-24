@@ -11,7 +11,10 @@ export async function cleanVideoStorage(
   await abortOpenUploads(dataSource, storageService);
   const videos = await dataSource.getRepository(Video).find();
   await Promise.all(
-    videos.map((video) => storageService.deleteObject(video.storage_key)),
+    videos
+      .flatMap((video) => [video.storage_key, video.thumbnail_key])
+      .filter((key) => key !== null)
+      .map((key) => storageService.deleteObject(key)),
   );
 }
 

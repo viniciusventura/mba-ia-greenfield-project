@@ -9,6 +9,7 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 import { Channel } from '../../channels/entities/channel.entity';
+import type { VideoMetadata } from '../../media/media.service';
 
 export enum VideoStatus {
   DRAFT = 'draft',
@@ -21,14 +22,6 @@ export enum VideoStatus {
 export enum VideoFailureType {
   SYSTEM = 'system',
   FILE = 'file',
-}
-
-export interface VideoMetadata {
-  container: string;
-  video_codec: string;
-  audio_codec: string | null;
-  frame_rate: number | null;
-  bit_rate: number | null;
 }
 
 @Entity('videos')

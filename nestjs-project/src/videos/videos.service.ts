@@ -36,6 +36,10 @@ import { ACCEPTED_MIME_TYPES } from './videos.constants';
 
 type OpenUpload = Video & { upload_id: string };
 
+type PreviousState = Partial<
+  Pick<Video, 'status' | 'upload_id' | 'failure_type' | 'failure_reason'>
+>;
+
 @Injectable()
 export class VideosService {
   private readonly logger = new Logger(VideosService.name);
@@ -60,7 +64,7 @@ export class VideosService {
       throw new UnsupportedVideoFormatException();
     }
     if (dto.file_size > this.config.maxSizeBytes) {
-      throw new VideoTooLargeException();
+      throw new VideoTooLargeException(this.config.maxSizeBytes);
     }
 
     const id = randomUUID();
@@ -212,6 +216,8 @@ export class VideosService {
   async cancelUpload(userId: string, publicName: string): Promise<void> {
     const video = await this.findOpenUpload(userId, publicName);
     if (!(await this.draftRemovalService.remove(video))) {
+      // Another call cancelled it, which this search reports, or completed it.
+      await this.findOwnVideo(userId, publicName);
       throw new UploadNotOpenException();
     }
   }
@@ -256,7 +262,8 @@ export class VideosService {
       if (!(error instanceof ProcessingUnavailableException)) {
         throw error;
       }
-      this.logger.error(`Could not check the job of video ${videoId}`, error);
+      // The queue service has already logged the cause.
+      this.logger.warn(`Could not check the job of video ${videoId}`);
     }
   }
 
@@ -308,7 +315,7 @@ export class VideosService {
   ): Promise<Video> {
     const video = await this.findOwnVideo(userId, publicName);
     if (video.status !== VideoStatus.READY) {
-      throw new VideoNotReadyException();
+      throw new VideoNotReadyException(video.status === VideoStatus.FAILED);
     }
     return video;
   }
@@ -396,18 +403,40 @@ export class VideosService {
   /** Publishes the job or, without the queue, takes the video back to where it was. */
   private async publishOrRestore(
     videoId: string,
-    previous: Partial<
-      Pick<Video, 'status' | 'upload_id' | 'failure_type' | 'failure_reason'>
-    >,
+    previous: PreviousState,
   ): Promise<void> {
     try {
       await this.videoQueueService.publish(videoId);
     } catch (error) {
+      if (await this.hasJob(videoId)) {
+        return;
+      }
+      await this.restore(videoId, previous);
+      throw error;
+    }
+  }
+
+  /** Whether another call, or this one before failing, managed to publish the job. */
+  private async hasJob(videoId: string): Promise<boolean> {
+    try {
+      return await this.videoQueueService.hasPendingJob(videoId);
+    } catch {
+      return false;
+    }
+  }
+
+  /** If it fails, the video stays in `processing` and the next query publishes its job. */
+  private async restore(
+    videoId: string,
+    previous: PreviousState,
+  ): Promise<void> {
+    try {
       await this.videoRepository.update(
         { id: videoId, status: VideoStatus.PROCESSING },
         previous,
       );
-      throw error;
+    } catch (error) {
+      this.logger.error(`Could not restore video ${videoId}`, error);
     }
   }
 

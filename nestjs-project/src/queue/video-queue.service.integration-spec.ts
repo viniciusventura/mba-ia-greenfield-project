@@ -3,7 +3,7 @@ import { getQueueToken } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { Test, type TestingModule } from '@nestjs/testing';
-import { Queue, UnrecoverableError, Worker } from 'bullmq';
+import { Job, Queue, UnrecoverableError, Worker } from 'bullmq';
 import queueConfig from '../config/queue.config';
 import { startRedisProxy, waitForQueues } from '../test/redis-proxy';
 import {
@@ -93,13 +93,18 @@ describe('VideoQueueService (integration)', () => {
   it('should not touch a job that is already running', async () => {
     await service.publish(videoId);
 
+    // Checked outside: a failure inside the worker would only fail the job.
+    let seen: object | undefined;
     await runNextJob(async () => {
       await service.publish(videoId);
-      expect(await service.hasPendingJob(videoId)).toBe(true);
-      expect(await queue.getJobCountByTypes('waiting')).toBe(0);
+      seen = {
+        pending: await service.hasPendingJob(videoId),
+        waiting: await queue.getJobCountByTypes('waiting'),
+      };
     });
 
-    expect(await queue.getJobCountByTypes('failed')).toBe(0);
+    expect(seen).toEqual({ pending: true, waiting: 0 });
+    expect(await queue.getJob(videoId)).toBeUndefined();
   });
 
   it('should accept the video again after its job succeeds', async () => {
@@ -122,6 +127,26 @@ describe('VideoQueueService (integration)', () => {
 
     expect(await service.hasPendingJob(videoId)).toBe(true);
     expect(await queue.getJobCountByTypes('failed')).toBe(0);
+  });
+
+  it('should accept that another call published the video again meanwhile', async () => {
+    await service.publish(videoId);
+    await runNextJob(() => Promise.reject(new UnrecoverableError('broken')));
+    // Between finding the failed job and removing it, the other call gets ahead,
+    // and a worker holds the new job.
+    const failed = (await queue.getJob(videoId))!;
+    const spy = jest
+      .spyOn(Job.prototype, 'remove')
+      .mockImplementationOnce(async () => {
+        await failed.remove();
+        await service.publish(videoId);
+        throw new Error('Job could not be removed because it is locked');
+      });
+
+    await expect(service.publish(videoId)).resolves.toBeUndefined();
+
+    spy.mockRestore();
+    expect(await queue.getJobCountByTypes('waiting')).toBe(1);
   });
 
   it('should report no pending job for a video never published', async () => {

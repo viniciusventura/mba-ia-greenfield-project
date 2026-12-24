@@ -36,7 +36,17 @@ export class VideoQueueService {
         }
         // BullMQ ignores a new job while a finished one holds the same id.
         signal.throwIfAborted();
-        await existing.remove();
+        try {
+          await existing.remove();
+        } catch (error) {
+          // Another call may have published it meanwhile, and it is already
+          // running: BullMQ refuses to remove a job in use.
+          const current = await this.queue.getJob(videoId);
+          if (current && (await isPending(current))) {
+            return;
+          }
+          throw error;
+        }
       }
       signal.throwIfAborted();
       await this.queue.add(

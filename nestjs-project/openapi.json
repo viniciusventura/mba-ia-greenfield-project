@@ -502,7 +502,7 @@
             }
           },
           "409": {
-            "description": "The user already has 3 uploads in progress",
+            "description": "The user reached the limit of uploads in progress (3 by default)",
             "content": {
               "application/json": {
                 "schema": {
@@ -512,7 +512,7 @@
             }
           },
           "413": {
-            "description": "The file is larger than 10 GiB",
+            "description": "The file is larger than the maximum (10 GiB by default)",
             "content": {
               "application/json": {
                 "schema": {
@@ -523,6 +523,16 @@
           },
           "415": {
             "description": "The file is neither MP4 nor WebM",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many calls in the last minute (60 per route by default)",
             "content": {
               "application/json": {
                 "schema": {
@@ -597,6 +607,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Too many calls in the last minute (60 per route by default)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -664,6 +684,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Too many calls in the last minute (60 per route by default)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -724,6 +754,16 @@
           },
           "409": {
             "description": "The video is not ready",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many calls in the last minute (60 per route by default)",
             "content": {
               "application/json": {
                 "schema": {
@@ -818,6 +858,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Too many calls in the last minute (60 per route by default)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -896,6 +946,16 @@
               }
             }
           },
+          "429": {
+            "description": "Too many calls in the last minute (60 per route by default)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
           "503": {
             "description": "The storage is temporarily unavailable",
             "content": {
@@ -956,6 +1016,16 @@
           },
           "409": {
             "description": "The upload has already been completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many calls in the last minute (60 per route by default)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1051,6 +1121,16 @@
               }
             }
           },
+          "429": {
+            "description": "Too many calls in the last minute (60 per route by default)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
           "503": {
             "description": "The storage or the processing is temporarily unavailable; repeat the call later, without sending the file again",
             "content": {
@@ -1120,6 +1200,16 @@
           },
           "409": {
             "description": "The video has not failed, or the problem is in the file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many calls in the last minute (60 per route by default)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1257,12 +1347,6 @@
       "StartUploadDto": {
         "type": "object",
         "properties": {
-          "file_size": {
-            "type": "integer",
-            "description": "Size of the file in bytes, up to 10737418240 (10 GiB).",
-            "example": 671088640,
-            "minimum": 1
-          },
           "file_name": {
             "type": "string",
             "description": "Name of the file, with its extension.",
@@ -1270,10 +1354,11 @@
             "minLength": 1,
             "maxLength": 255
           },
-          "mime_type": {
-            "type": "string",
-            "description": "`video/mp4` or `video/webm`.",
-            "example": "video/mp4"
+          "file_size": {
+            "type": "integer",
+            "description": "Size of the file in bytes, up to 10737418240 (10 GiB) by default.",
+            "example": 671088640,
+            "minimum": 1
           },
           "title": {
             "type": "string",
@@ -1281,11 +1366,16 @@
             "example": "Viagem para a praia",
             "minLength": 1,
             "maxLength": 255
+          },
+          "mime_type": {
+            "type": "string",
+            "description": "`video/mp4` or `video/webm`.",
+            "example": "video/mp4"
           }
         },
         "required": [
-          "file_size",
           "file_name",
+          "file_size",
           "mime_type"
         ]
       },

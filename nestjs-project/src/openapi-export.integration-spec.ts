@@ -132,22 +132,41 @@ describe('exportSpec (integration)', () => {
     );
 
     expect(Object.fromEntries(videos)).toEqual({
-      'POST /videos': ['201', '400', '401', '409', '413', '415', '503'],
-      'GET /videos/{publicName}': ['200', '401', '404'],
-      'GET /videos/{publicName}/stream-url': ['200', '401', '404', '409'],
-      'GET /videos/{publicName}/download-url': ['200', '401', '404', '409'],
-      'POST /videos/{publicName}/retry': ['202', '401', '404', '409', '503'],
+      'POST /videos': ['201', '400', '401', '409', '413', '415', '429', '503'],
+      'GET /videos/{publicName}': ['200', '401', '404', '429'],
+      'GET /videos/{publicName}/stream-url': [
+        '200',
+        '401',
+        '404',
+        '409',
+        '429',
+      ],
+      'GET /videos/{publicName}/download-url': [
+        '200',
+        '401',
+        '404',
+        '409',
+        '429',
+      ],
+      'POST /videos/{publicName}/retry': [
+        '202',
+        '401',
+        '404',
+        '409',
+        '429',
+        '503',
+      ],
       'POST /videos/{publicName}/upload/part-urls': [
-        ...['200', '400', '401', '404', '409'],
+        ...['200', '400', '401', '404', '409', '429'],
       ],
       'GET /videos/{publicName}/upload': [
-        ...['200', '401', '404', '409', '410', '503'],
+        ...['200', '401', '404', '409', '410', '429', '503'],
       ],
       'DELETE /videos/{publicName}/upload': [
-        ...['204', '401', '404', '409', '503'],
+        ...['204', '401', '404', '409', '429', '503'],
       ],
       'POST /videos/{publicName}/upload/complete': [
-        ...['202', '401', '404', '409', '410', '503'],
+        ...['202', '401', '404', '409', '410', '429', '503'],
       ],
     });
   });
@@ -162,9 +181,9 @@ describe('exportSpec (integration)', () => {
     const { schemas } = committed.components as {
       schemas: Record<string, { properties: object }>;
     };
-    expect(Object.keys(schemas.StartUploadDto.properties)).toEqual([
-      'file_size',
+    expect(Object.keys(schemas.StartUploadDto.properties).sort()).toEqual([
       'file_name',
+      'file_size',
       'mime_type',
       'title',
     ]);
@@ -172,6 +191,36 @@ describe('exportSpec (integration)', () => {
       'email',
       'password',
     ]);
+  });
+
+  // The tests do not run the Swagger plugin, so they only see what the DTOs
+  // declare with `@ApiProperty`, as every response field does.
+  it('has the declared fields of every DTO in the committed openapi.json', () => {
+    const committed = JSON.parse(
+      readFileSync('openapi.json', 'utf-8'),
+    ) as typeof document;
+    const fieldsOf = (spec: typeof document) =>
+      (
+        spec.components as {
+          schemas: Record<string, { properties?: Record<string, object> }>;
+        }
+      ).schemas;
+    const current = fieldsOf(document);
+    const saved = fieldsOf(committed);
+
+    expect(Object.keys(saved).sort()).toEqual(Object.keys(current).sort());
+    for (const [name, { properties = {} }] of Object.entries(current)) {
+      const savedFields = saved[name].properties ?? {};
+      expect({ name, fields: savedFields }).toMatchObject({
+        name,
+        fields: properties,
+      });
+      if (name.startsWith('Video') || name.endsWith('ResponseDto')) {
+        expect(Object.keys(savedFields).sort()).toEqual(
+          Object.keys(properties).sort(),
+        );
+      }
+    }
   });
 
   it('all auth endpoints have a non-empty summary', () => {

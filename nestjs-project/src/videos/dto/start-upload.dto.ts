@@ -4,11 +4,11 @@ import {
   IsInt,
   IsOptional,
   IsString,
-  MaxLength,
   Min,
   MinLength,
   NotContains,
 } from 'class-validator';
+import { MaxCharacters } from '../../common/validators/max-characters.decorator';
 
 /** PostgreSQL cannot store it in a text column. */
 const NULL_CHARACTER = '\0';
@@ -21,15 +21,16 @@ export class StartUploadDto {
    * Name of the file, with its extension.
    * @example "viagem praia.mp4"
    */
+  @ApiProperty({ maxLength: 255 })
   @Transform(trim)
   @IsString()
   @MinLength(1)
-  @MaxLength(255)
+  @MaxCharacters(255)
   @NotContains(NULL_CHARACTER)
   file_name: string;
 
   /**
-   * Size of the file in bytes, up to 10737418240 (10 GiB).
+   * Size of the file in bytes, up to 10737418240 (10 GiB) by default.
    * @example 671088640
    */
   @ApiProperty({ type: 'integer' })
@@ -48,11 +49,12 @@ export class StartUploadDto {
    * Title of the video. Without it, the file name without the extension is used.
    * @example "Viagem para a praia"
    */
+  @ApiProperty({ maxLength: 255, required: false })
   @IsOptional()
   @Transform(trim)
   @IsString()
   @MinLength(1)
-  @MaxLength(255)
+  @MaxCharacters(255)
   @NotContains(NULL_CHARACTER)
   title?: string;
 }
