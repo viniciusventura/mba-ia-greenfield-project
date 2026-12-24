@@ -276,6 +276,64 @@ describe('MediaService (integration)', () => {
       expect(error).toHaveProperty('message');
       expect(error).not.toBeInstanceOf(MediaFileError);
     });
+
+    it.each(['cut', 'refused'] as const)(
+      'should not blame the file when any one of the reads is %s',
+      async (failure) => {
+        const content = await generate('noisy.mp4', [
+          ...[...picture(20), '-vf', 'noise=alls=40:allf=t'],
+          ...[...H264, '-g', '60'],
+        ]);
+        let reads = 0;
+        let failing = -1;
+        const server = createServer((request, response) => {
+          const range = /bytes=(\d+)-(\d*)/.exec(request.headers.range ?? '');
+          const start = Number(range?.[1] ?? 0);
+          const end = range?.[2] ? Number(range[2]) : content.length - 1;
+          const isFailing = reads++ === failing;
+          if (isFailing && failure === 'refused') {
+            response.writeHead(503).end();
+            return;
+          }
+          const body = content.subarray(start, end + 1);
+          response.writeHead(206, {
+            'Accept-Ranges': 'bytes',
+            'Content-Length': body.length,
+            'Content-Range': `bytes ${start}-${end}/${content.length}`,
+          });
+          if (isFailing) {
+            response.write(body.subarray(0, body.length / 2), () =>
+              response.destroy(),
+            );
+            return;
+          }
+          response.end(body);
+        }).listen(0, '127.0.0.1');
+        await once(server, 'listening');
+        const { port } = server.address() as AddressInfo;
+        const url = `http://127.0.0.1:${port}/video`;
+        const examine = async () =>
+          service.captureThumbnail(url, await service.inspect(url));
+
+        await examine();
+        const total = reads;
+        const blamed: number[] = [];
+        for (failing = 0; failing < total; failing++) {
+          reads = 0;
+          await examine().catch((error: unknown) => {
+            if (error instanceof MediaFileError) {
+              blamed.push(failing);
+            }
+          });
+        }
+
+        server.closeAllConnections();
+        server.close();
+        await once(server, 'close');
+        expect(total).toBeGreaterThan(3);
+        expect(blamed).toEqual([]);
+      },
+    );
   });
 
   it('should fetch only a small part of a large file', async () => {

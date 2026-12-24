@@ -57,11 +57,19 @@ describe('MediaService', () => {
   const audioStream = { codec_type: 'audio', codec_name: 'aac' };
   const format = { duration: '200.5', bit_rate: '800000' };
 
-  /** First the details, and then the time of the last frames. */
-  function givenProbe(streams: unknown[], details: unknown = format): void {
-    mockRunProgram
-      .mockResolvedValueOnce(output({ format: details, streams }))
-      .mockResolvedValueOnce(output('199.1\n200.4\n200.2\n'));
+  /** Answers with the details, or with the time of the last frames. */
+  function givenProbe(
+    streams: unknown[],
+    details: unknown = format,
+    lastFrames = output('199.1\n200.4\n200.2\n'),
+  ): void {
+    mockRunProgram.mockImplementation((_program: string, args: string[]) =>
+      Promise.resolve(
+        args.includes('-read_intervals')
+          ? lastFrames
+          : output({ format: details, streams }),
+      ),
+    );
   }
 
   describe('inspect', () => {
@@ -186,14 +194,24 @@ describe('MediaService', () => {
       ['the end of the file is missing', '', ''],
       ['the end of the file is incomplete', '199.1\n', 'partial file'],
     ])('should refuse an MP4 when %s', async (_case, times, stderr) => {
-      mockRunProgram
-        .mockResolvedValueOnce(output({ format, streams: [videoStream] }))
-        .mockResolvedValueOnce({
-          ...output(times),
-          stderr: Buffer.from(stderr),
-        });
+      givenProbe([videoStream], format, {
+        ...output(times),
+        stderr: Buffer.from(stderr),
+      });
 
       await expect(service.inspect(URL)).rejects.toThrow(MediaFileError);
+    });
+
+    it('should accept a file that only looked corrupted in the first read', async () => {
+      givenProbe([videoStream]);
+      mockRunProgram.mockRejectedValueOnce({
+        ...output({ error: { code: INVALID_DATA, string: 'Invalid data' } }),
+        code: 1,
+      });
+
+      await expect(service.inspect(URL)).resolves.toMatchObject({
+        duration_seconds: 200.5,
+      });
     });
 
     it('should not blame the file when the storage stops answering', async () => {
@@ -240,6 +258,18 @@ describe('MediaService', () => {
 
       expect(image.toString()).toBe('image');
       expect(positions()).toEqual([6, 0]);
+    });
+
+    it('should accept a file whose frames were only missing in the first read', async () => {
+      mockRunProgram
+        .mockResolvedValueOnce(output(''))
+        .mockResolvedValueOnce(output(''))
+        .mockResolvedValue(output('image'));
+
+      const image = await service.captureThumbnail(URL, info);
+
+      expect(image.toString()).toBe('image');
+      expect(positions()).toEqual([6, 0, 6]);
     });
 
     it('should refuse a file without any frame', async () => {

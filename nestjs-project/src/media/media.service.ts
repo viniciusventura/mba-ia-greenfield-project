@@ -61,7 +61,16 @@ interface ProgramResult {
 @Injectable()
 export class MediaService {
   /** Extracts the details of a video, or fails with `MediaFileError`. */
-  async inspect(url: string): Promise<MediaInfo> {
+  inspect(url: string): Promise<MediaInfo> {
+    return confirmRefusal(() => this.readInfo(url));
+  }
+
+  /** Takes the thumbnail, as a JPEG, from a video already inspected. */
+  captureThumbnail(url: string, info: MediaInfo): Promise<Buffer> {
+    return confirmRefusal(() => this.readThumbnail(url, info));
+  }
+
+  private async readInfo(url: string): Promise<MediaInfo> {
     const container = await this.identify(url);
     const { format, streams } = await this.probe(url, container);
 
@@ -101,8 +110,7 @@ export class MediaService {
     };
   }
 
-  /** Takes the thumbnail, as a JPEG, from a video already inspected. */
-  async captureThumbnail(
+  private async readThumbnail(
     url: string,
     { duration_seconds, metadata }: MediaInfo,
   ): Promise<Buffer> {
@@ -247,8 +255,7 @@ export class MediaService {
   }
 
   /**
-   * A read cut short by the storage looks like a corrupted file. Blaming the
-   * file is final, so make sure that the storage is still answering.
+   * Makes sure that the storage is still answering before blaming the file.
    */
   private async rejectFile(url: string): Promise<never> {
     await this.readHeader(url);
@@ -286,6 +293,22 @@ export class MediaService {
       }
       throw new Error(`${program} did not finish (${code ?? 'timeout'})`);
     }
+  }
+}
+
+/**
+ * A read cut short by the storage looks like a corrupted file, and refusing a
+ * file is final. So it is only refused when a second read, from the start,
+ * finds a problem too.
+ */
+async function confirmRefusal<T>(read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    if (!(error instanceof MediaFileError)) {
+      throw error;
+    }
+    return read();
   }
 }
 
