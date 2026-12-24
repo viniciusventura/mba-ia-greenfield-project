@@ -153,7 +153,7 @@
 
 ### SI-03.16 — Atualizar a documentação
 - **Status:** completed
-- **Tests:** 417/417 passing (unit e integração), 141/141 e2e
+- **Tests:** 420/420 passing (unit e integração), 141/141 e2e
 - **Observations:**
   - Um clone novo chegou a `ready` seguindo só o README. No Windows, a primeira subida demora: 5 minutos para as imagens, 6 no `npm install` e 5 até a API responder; o README avisa.
   - O guia de testes do projeto (`.claude/skills/testing-guide-nestjs-project`) tinha textos que não valiam mais (sufixo dos testes, variáveis, bcrypt); corrigidos.
@@ -166,4 +166,5 @@
   - Títulos com emojis de vários caracteres davam `500`; agora `400`. Cancelar duas vezes ao mesmo tempo responde `404`, e não que o envio foi concluído.
   - `VIDEO_PART_SIZE_BYTES` aceita até 2 GiB, o limite da coluna, e a combinação com `VIDEO_MAX_SIZE_BYTES` não pode passar de 10.000 partes, o limite do S3.
   - O FFmpeg não recebe mais as credenciais do worker.
+  - O expurgo conta as 48 horas da última parte recebida (TD-12, decisão do responsável). O MinIO conta do início, conferido com um prazo de 25 s; por isso o dele passou a 30 dias.
   - Limites conhecidos: em um MP4 fragmentado, um erro `503` do storage no meio da leitura pode gravar uma duração menor; se juntar as partes passar de 60 s e a pessoa cancelar nesse intervalo, o arquivo pode ficar sem dono no storage.

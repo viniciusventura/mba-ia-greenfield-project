@@ -2,12 +2,14 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { ConfigType } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, type SelectQueryBuilder } from 'typeorm';
+import { UploadExpiredException } from '../../common/exceptions/domain.exception';
 import videosConfig from '../../config/videos.config';
 import { StorageService } from '../../storage/storage.service';
 import { DraftRemovalService } from '../draft-removal.service';
 import { Video, VideoFailureType, VideoStatus } from '../entities/video.entity';
 
 const BATCH_SIZE = 100;
+const HOUR_MS = 60 * 60 * 1000;
 
 /** Frees the storage from uploads left halfway and from files that were refused. */
 @Injectable()
@@ -25,8 +27,8 @@ export class UploadPurgeService {
 
   async purge(): Promise<void> {
     const drafts = await this.purgeEach(
-      () => this.findAbandonedDrafts(),
-      (video) => this.draftRemovalService.remove(video),
+      () => this.findOldDrafts(),
+      (video) => this.removeIfAbandoned(video),
     );
     const files = await this.purgeEach(
       () => this.findRefusedVideos(),
@@ -39,7 +41,8 @@ export class UploadPurgeService {
     }
   }
 
-  private findAbandonedDrafts(): SelectQueryBuilder<Video> {
+  /** Only candidates: a slow upload may be old and still receiving parts. */
+  private findOldDrafts(): SelectQueryBuilder<Video> {
     return this.videoRepository
       .createQueryBuilder('video')
       .addSelect('video.upload_id')
@@ -59,6 +62,33 @@ export class UploadPurgeService {
 
   private get limit(): { hours: number } {
     return { hours: this.config.abandonedUploadHours };
+  }
+
+  private async removeIfAbandoned(video: Video): Promise<boolean> {
+    if (await this.isReceivingParts(video)) {
+      return false;
+    }
+    return this.draftRemovalService.remove(video);
+  }
+
+  /** Whether the last part arrived within the limit. */
+  private async isReceivingParts({
+    storage_key,
+    upload_id,
+  }: Video): Promise<boolean> {
+    if (upload_id === null) {
+      return false;
+    }
+    try {
+      const parts = await this.storageService.listParts(storage_key, upload_id);
+      const oldest = Date.now() - this.config.abandonedUploadHours * HOUR_MS;
+      return parts.some(({ receivedAt }) => receivedAt.getTime() > oldest);
+    } catch (error) {
+      if (error instanceof UploadExpiredException) {
+        return false;
+      }
+      throw error;
+    }
   }
 
   /** The row stays, so the owner can still see why the video was refused. */

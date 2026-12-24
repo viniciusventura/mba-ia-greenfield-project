@@ -17,7 +17,7 @@ describe('UploadPurgeService', () => {
     getMany: jest.fn(),
   };
   const repository = { createQueryBuilder: () => query, update: jest.fn() };
-  const storage = { deleteObject: jest.fn() };
+  const storage = { deleteObject: jest.fn(), listParts: jest.fn() };
   const draftRemoval = { remove: jest.fn() };
   let logError: jest.SpyInstance;
   let service: UploadPurgeService;
@@ -33,6 +33,7 @@ describe('UploadPurgeService', () => {
       method.mockReturnValue(query);
     }
     query.getMany.mockResolvedValue([]);
+    storage.listParts.mockResolvedValue([]);
     draftRemoval.remove.mockResolvedValue(true);
 
     const module = await Test.createTestingModule({
@@ -55,7 +56,20 @@ describe('UploadPurgeService', () => {
     Array.from({ length: count }, (_, index) => ({
       id: `${prefix}-${index}`,
       storage_key: `${prefix}-${index}/videos/original`,
+      upload_id: `upload-${index}`,
     }));
+
+  it('should keep a draft when it cannot tell when the last part arrived', async () => {
+    query.getMany.mockResolvedValueOnce(createVideos(2));
+    storage.listParts.mockRejectedValueOnce(new Error('no storage'));
+
+    await service.purge();
+
+    expect(draftRemoval.remove.mock.calls).toEqual([
+      [expect.objectContaining({ id: 'video-1' })],
+    ]);
+    expect(logError).toHaveBeenCalledTimes(1);
+  });
 
   it('should go on with the others when a draft cannot be removed', async () => {
     query.getMany.mockResolvedValueOnce(createVideos(3));

@@ -31,7 +31,7 @@ Entregar no backend o upload de vídeos de até 10GB direto ao storage, com pré
 **Technical actions:**
 
 1. Instalar em `nestjs-project`: `@nestjs/bullmq@^11.0.5`, `bullmq@^6.9.1`, `ioredis@^5.11.1` (per `phase-03-videos/TD-01`), `@aws-sdk/client-s3@^3.1196.0` e `@aws-sdk/s3-request-presigner@^3.1196.0` (per `phase-03-videos/TD-15`)
-2. Atualizar `compose.yaml`: serviço `minio` com `cgr.dev/chainguard/minio:latest`, volume nomeado, portas 9000 e 9001, `MINIO_API_STALE_UPLOADS_EXPIRY=72h` e healthcheck com `mc ready local` (per `phase-03-videos/TD-02` e `phase-03-videos/TD-12`); serviço `redis` com `redis:8-alpine`, volume nomeado, gravação em disco ligada, `maxmemory-policy noeviction` e healthcheck, sem porta no host; `nestjs-api` passa a depender dos dois
+2. Atualizar `compose.yaml`: serviço `minio` com `cgr.dev/chainguard/minio:latest`, volume nomeado, portas 9000 e 9001, `MINIO_API_STALE_UPLOADS_EXPIRY=720h` e healthcheck com `mc ready local` (per `phase-03-videos/TD-02` e `phase-03-videos/TD-12`); serviço `redis` com `redis:8-alpine`, volume nomeado, gravação em disco ligada, `maxmemory-policy noeviction` e healthcheck, sem porta no host; `nestjs-api` passa a depender dos dois
 3. Criar `src/config/storage.config.ts`, `src/config/queue.config.ts` e `src/config/videos.config.ts` com `registerAs`; incluir as variáveis em `src/config/env.validation.ts` e `.env.example`: endereço interno e público do storage (per `phase-03-videos/TD-04`), credenciais, bucket, conexão e prefixo da fila, limites e validades das "Validation Rules — Limites"
 4. Instalar `ffmpeg` em `Dockerfile.dev`, para os testes de processamento rodarem no container da API (per `phase-03-videos/TD-06`)
 5. Criar `src/test/setup-env.ts`, registrado em `setupFiles` das duas configurações do Jest: define prefixo de fila e bucket só dos testes, e usa o endereço interno como público, já que os testes rodam dentro do container (per `phase-03-videos/TD-14`)
@@ -380,7 +380,7 @@ Entregar no backend o upload de vídeos de até 10GB direto ao storage, com pré
 
 **Technical actions:**
 
-1. Criar `src/videos/maintenance/upload-purge.service.ts`: buscar, em lotes, vídeos em `draft` criados há mais de 48 horas; para cada um, cancelar o envio, remover o objeto que exista e apagar a linha, conferindo que ainda está em `draft` (per `phase-03-videos/TD-12`)
+1. Criar `src/videos/maintenance/upload-purge.service.ts`: buscar, em lotes, vídeos em `draft` criados há mais de 48 horas; para cada um que não recebeu nenhuma parte nas últimas 48 horas, cancelar o envio, remover o objeto que exista e apagar a linha, conferindo que ainda está em `draft` (per `phase-03-videos/TD-12`)
 2. Buscar também vídeos em `failed` com `failure_type = 'file'` há mais de 48 horas: apagar só o objeto do vídeo e gravar `file_removed_at`, em uma coluna nova criada por migration, para não repetir a remoção a cada hora; a linha e o motivo permanecem (per `phase-03-videos/TD-12`)
 3. Tratar cada vídeo isoladamente: a falha em um é registrada no log e não interrompe os demais
 4. Criar `src/videos/maintenance/upload-purge.processor.ts` (`WorkerHost` da fila `video-maintenance`)
@@ -561,7 +561,7 @@ Tabela `videos`.
 | `processing` | `ready` | Worker | Metadados e thumbnail gravados |
 | `processing` | `failed` | Worker | Arquivo inválido, ou tentativas esgotadas |
 | `failed` | `processing` | API | Nova tentativa, só com `failure_type = 'system'` |
-| `draft` | _(linha removida)_ | API ou worker | Cancelamento, ou expurgo após 48 horas |
+| `draft` | _(linha removida)_ | API ou worker | Cancelamento, ou expurgo 48 horas após a última parte |
 
 ---
 
@@ -863,7 +863,7 @@ Fila `video-maintenance`.
 **Producer:** tarefa agendada registrada pelo worker, a cada 1 hora (per `phase-03-videos/TD-12`)
 **Consumer:** `UploadPurgeProcessor`, no container do worker (per `phase-03-videos/TD-12`)
 **Trigger:** agendamento
-**Delivery semantics:** at-least-once (per `phase-03-videos/TD-12`). Trata só vídeos em `draft` criados há mais de 48 horas: cancela o envio no storage e remove a linha. Também apaga o arquivo dos vídeos em `failed` com `failure_type = 'file'` há mais de 48 horas, mantendo a linha. Repetir não causa efeito, e a falha em um vídeo não interrompe os demais.
+**Delivery semantics:** at-least-once (per `phase-03-videos/TD-12`). Trata só vídeos em `draft` sem nenhuma parte recebida há mais de 48 horas (sem partes, conta do início): cancela o envio no storage e remove a linha. Também apaga o arquivo dos vídeos em `failed` com `failure_type = 'file'` há mais de 48 horas, mantendo a linha. Repetir não causa efeito, e a falha em um vídeo não interrompe os demais.
 
 ---
 

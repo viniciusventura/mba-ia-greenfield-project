@@ -37,6 +37,8 @@ describe('Upload purge (integration)', () => {
   let dataSource: DataSource;
   let videos: Repository<Video>;
   let channel: Channel;
+  /** Hours since the last part of each upload; the storage knows only the present. */
+  let lastPartHoursAgo: Map<string, number>;
 
   beforeAll(async () => {
     module = await Test.createTestingModule({
@@ -67,6 +69,19 @@ describe('Upload purge (integration)', () => {
   beforeEach(async () => {
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
     jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+    lastPartHoursAgo = new Map();
+    const listParts = storage.listParts.bind(
+      storage,
+    ) as StorageService['listParts'];
+    jest.spyOn(storage, 'listParts').mockImplementation(async (key, id) =>
+      (await listParts(key, id)).map((part) => ({
+        ...part,
+        receivedAt: new Date(
+          part.receivedAt.getTime() -
+            (lastPartHoursAgo.get(key) ?? 0) * 60 * 60 * 1000,
+        ),
+      })),
+    );
     await cleanAllTables(dataSource);
     const user = await dataSource
       .getRepository(User)
@@ -107,13 +122,15 @@ describe('Upload purge (integration)', () => {
     return videos.findOneByOrFail({ id });
   }
 
-  /** A draft with one part already in the storage. */
-  async function givenDraft(hoursAgo: number, id = randomUUID()) {
+  /** A draft with one part already in the storage, sent at the start by default. */
+  async function givenDraft(hoursAgo: number, partHoursAgo = hoursAgo) {
+    const id = randomUUID();
     const key = `${id}/videos/original`;
     const uploadId = await storage.createUpload(key, 'video/mp4');
     const url = await storage.signPartUrl(key, uploadId, 1, 1000, 60);
     const sent = await fetch(url, { method: 'PUT', body: Buffer.alloc(1000) });
     expect(sent.status).toBe(200);
+    lastPartHoursAgo.set(key, partHoursAgo);
     await saveVideo(hoursAgo, { id, upload_id: uploadId });
     return { id, key, uploadId };
   }
@@ -141,6 +158,28 @@ describe('Upload purge (integration)', () => {
     expect(await storage.listParts(recent.key, recent.uploadId)).toHaveLength(
       1,
     );
+  });
+
+  it('should count from the last part, and not from the start', async () => {
+    const slow = await givenDraft(200, 47);
+    const stopped = await givenDraft(200, 49);
+
+    await purge.purge();
+
+    expect(await videos.existsBy({ id: slow.id })).toBe(true);
+    expect(await storage.listParts(slow.key, slow.uploadId)).toHaveLength(1);
+    expect(await videos.existsBy({ id: stopped.id })).toBe(false);
+  });
+
+  it('should remove an old draft that never received a part', async () => {
+    const id = randomUUID();
+    const key = `${id}/videos/original`;
+    const uploadId = await storage.createUpload(key, 'video/mp4');
+    await saveVideo(49, { id, upload_id: uploadId });
+
+    await purge.purge();
+
+    expect(await videos.existsBy({ id })).toBe(false);
   });
 
   it('should remove a draft whose upload the storage already dropped', async () => {

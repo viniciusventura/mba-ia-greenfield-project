@@ -177,7 +177,7 @@ NestJS with standard module structure. Source lives in `src/`, compiled output i
 |---|---|
 | `src/videos/` | `VideosModule`: routes, upload, status, playback. Entity `Video` (table `videos`), owned by a channel |
 | `src/videos/processing/` | Worker only: `VideoProcessor` (queue consumer) and `VideoProcessingService` |
-| `src/videos/maintenance/` | Worker only: hourly purge of abandoned uploads and refused files |
+| `src/videos/maintenance/` | Worker only: hourly purge of abandoned uploads (48 h since the last part) and refused files |
 | `src/storage/` | `StorageService`: the only code that talks to MinIO/S3 (AWS SDK v3) |
 | `src/queue/` | BullMQ connection, queue and job names, `VideoQueueService` (publishes jobs) |
 | `src/media/` | `MediaService`: FFmpeg/ffprobe, metadata and thumbnail |

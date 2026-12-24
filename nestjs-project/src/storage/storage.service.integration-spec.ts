@@ -135,6 +135,9 @@ describe('StorageService (integration)', () => {
 
       const parts = await service.listParts(key, uploadId);
       expect(parts.map((p) => p.partNumber)).toEqual([1]);
+      expect(Math.abs(Date.now() - parts[0].receivedAt.getTime())).toBeLessThan(
+        60_000,
+      );
       await service.abortUpload(key, uploadId);
     });
 

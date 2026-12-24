@@ -252,7 +252,7 @@ Regras principais:
 - **Formatos:** MP4 e WebM, com vídeo em H.264, H.265, VP8, VP9 ou AV1.
 - **Limites:** 10 GB por vídeo, 3 envios abertos por usuário e 60 chamadas por minuto em cada rota.
 - **Acesso:** só o dono consulta, assiste e baixa. Os links de assistir e baixar valem 48 horas.
-- **Limpeza:** de hora em hora, o worker apaga os envios iniciados há mais de 48 horas e não concluídos, e o arquivo dos vídeos recusados há mais de 48 horas.
+- **Limpeza:** de hora em hora, o worker apaga os envios parados há mais de 48 horas, contadas da última parte recebida, e o arquivo dos vídeos recusados há mais de 48 horas.
 
 As 16 decisões, com as opções comparadas, estão em `docs/decisions/technical-decisions-phase-03-videos.md`.
 

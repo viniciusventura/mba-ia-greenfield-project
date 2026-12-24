@@ -47,6 +47,7 @@ export interface UploadedPart {
   partNumber: number;
   etag: string;
   sizeBytes: number;
+  receivedAt: Date;
 }
 
 /** The only place that talks to the storage; other modules never use the SDK. */
@@ -147,6 +148,7 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
             partNumber: part.PartNumber!,
             etag: part.ETag!,
             sizeBytes: part.Size!,
+            receivedAt: part.LastModified!,
           });
         }
         marker = page.NextPartNumberMarker;

@@ -70,8 +70,9 @@ services:
     environment:
       - MINIO_ROOT_USER=streamtube
       - MINIO_ROOT_PASSWORD=streamtube
-      # Must stay above the application's own purge (48h), otherwise MinIO drops uploads first.
-      - MINIO_API_STALE_UPLOADS_EXPIRY=72h
+      # Only a safety net: the worker purges uploads 48h after their last part. MinIO counts from
+      # the start of the upload, so a short limit here would drop slow uploads still in progress.
+      - MINIO_API_STALE_UPLOADS_EXPIRY=720h
     volumes:
       - minio_data:/data
     healthcheck:

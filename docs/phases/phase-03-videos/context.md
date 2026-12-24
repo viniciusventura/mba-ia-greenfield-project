@@ -187,6 +187,7 @@ _Source files:_
 
 **Revisions:**
 - 2026-12-23 — O expurgo também apaga o arquivo dos vídeos em `failed` por problema do arquivo, 48 horas depois da falha. A linha continua, com o motivo. Vídeos com falha do sistema nunca são tocados, porque podem ser processados de novo. Rationale: a falha do arquivo é definitiva, e até 10GB ficariam ocupados para sempre; o prazo permite recuperar o arquivo se o erro de avaliação for nosso.
+- 2026-12-24 — As 48 horas contam da última parte recebida, e não do início do envio (sem partes, contam do início). A expiração do MinIO passou de 72 horas para 30 dias. Rationale: um envio lento, ainda ativo, era apagado. O MinIO conta sempre do início (medido), então com 72 horas ele mesmo apagaria esse envio; ele fica só como reserva.
 
 **Libraries:** —
 
