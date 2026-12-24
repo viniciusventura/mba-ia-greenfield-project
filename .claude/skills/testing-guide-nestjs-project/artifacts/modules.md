@@ -54,7 +54,7 @@ describe('UsersModule', () => {
           port: Number(process.env.DB_PORT ?? 5432),
           username: process.env.DB_USERNAME ?? 'streamtube',
           password: process.env.DB_PASSWORD ?? 'streamtube',
-          database: process.env.DB_DATABASE ?? 'streamtube',
+          database: process.env.DB_NAME ?? 'streamtube',
           entities: [User],
           synchronize: true,
         }),
@@ -102,9 +102,7 @@ describe('VideosModule', () => {
 
 ## Examples from project
 
-Currently only `AppModule` exists (basic, no configured imports — skip).
-
-When domain modules are created, each module with configured imports needs a compilation test:
+`AppModule` is covered by the E2E tests. Each module with configured imports needs a compilation test:
 - **UsersModule** [TypeOrmModule.forFeature([User])] → compilation test
 - **AuthModule** [JwtModule.register(), PassportModule] → compilation test
 - **VideosModule** [TypeOrmModule.forFeature([Video]), BullModule.registerQueue()] → compilation test

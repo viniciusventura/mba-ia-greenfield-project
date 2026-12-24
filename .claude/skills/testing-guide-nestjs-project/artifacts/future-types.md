@@ -50,7 +50,7 @@ describe('UserRegisteredHandler', () => {
 
 ## Queue Consumers / Processors
 
-When the project adds queue processing (e.g., BullMQ for video transcoding):
+Already in the project: `VideoProcessor` and `UploadPurgeProcessor`. Isolation and setup are in `../references/external-systems.md`.
 
 **What to test:**
 - Processor correctly handles job data

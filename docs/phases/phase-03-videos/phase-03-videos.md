@@ -220,7 +220,7 @@ Entregar no backend o upload de vídeos de até 10GB direto ao storage, com pré
 
 **Technical actions:**
 
-1. Implementar em `VideosService` a conferência das partes: faltando alguma, `UPLOAD_INCOMPLETE`; todas presentes com soma diferente de `size_bytes`, `UPLOAD_SIZE_MISMATCH`
+1. Implementar em `VideosService` a conferência das partes: faltando alguma, `UPLOAD_INCOMPLETE`; todas presentes, mas alguma com tamanho diferente do esperado, `UPLOAD_SIZE_MISMATCH`
 2. Juntar as partes no storage; se o arquivo já foi juntado em uma chamada anterior, reconhecer isso pelo objeto pronto e seguir
 3. Mudar de `draft` para `processing` conferindo o estado anterior no próprio `UPDATE` (per `phase-03-videos/TD-10`) e publicar o job (per `phase-03-videos/TD-01`)
 4. Se a publicação falhar, voltar a `draft` e responder `PROCESSING_UNAVAILABLE`; repetir a conclusão em `processing` publica de novo, sem duplicar (per `phase-03-videos/TD-11`)
@@ -812,11 +812,12 @@ Formato herdado de `phase-02-auth/TD-07`: `{ statusCode, error, message }`.
 | UPLOAD_NOT_OPEN | 409 | This upload has already been completed | Operação de envio em vídeo fora de `draft` | O envio deste vídeo já foi concluído. |
 | INVALID_PART_NUMBER | 400 | Part number is out of range | Link pedido para parte acima de `part_count`; indica defeito no cliente | Não foi possível continuar o envio. Atualize a página e tente de novo. |
 | UPLOAD_INCOMPLETE | 409 | Upload could not be completed because some of the file did not arrive. Resume the upload to send the rest | Conclusão com partes faltando | Não foi possível finalizar o envio: uma parte do arquivo não chegou, provavelmente por queda de conexão. Continue o envio para mandar o que falta. |
-| UPLOAD_SIZE_MISMATCH | 409 | The uploaded file is different from the one selected at the start. Please start again | Conclusão com todas as partes, mas soma diferente do tamanho declarado; por exemplo, outro arquivo escolhido ao retomar | O arquivo enviado é diferente do escolhido no início. Comece o envio de novo. |
+| UPLOAD_SIZE_MISMATCH | 409 | The uploaded file is different from the one selected at the start. Please start again | Conclusão com todas as partes, mas alguma com tamanho diferente do esperado; por exemplo, outro arquivo escolhido ao retomar | O arquivo enviado é diferente do escolhido no início. Comece o envio de novo. |
 | UPLOAD_EXPIRED | 410 | Upload has expired because it was inactive for too long. Please start again | O storage já descartou o envio | O envio ficou parado por muito tempo e expirou. Comece de novo. |
 | STORAGE_UNAVAILABLE | 503 | Video storage is temporarily unavailable. Please try again in a few minutes | O storage não responde a tempo | Não conseguimos acessar os vídeos agora, por uma instabilidade nossa. Tente de novo em alguns minutos. |
 | PROCESSING_UNAVAILABLE | 503 | The file was received, but processing is temporarily unavailable. Please try again in a few minutes | A fila não aceitou o job | Seu vídeo chegou inteiro, mas não conseguimos processá-lo agora. Tente de novo em alguns minutos; não é preciso reenviar. |
 | VIDEO_NOT_READY | 409 | This video is not ready yet | Assistir ou baixar antes de `ready` | Este vídeo ainda não está pronto. |
+| VIDEO_NOT_READY | 409 | This video could not be processed, so it cannot be watched or downloaded | Assistir ou baixar um vídeo em `failed` | Não foi possível processar este vídeo, por isso ele não pode ser assistido nem baixado. |
 | VIDEO_NOT_RETRYABLE | 409 | This video cannot be processed again because the problem is in the file. Please upload another file | Nova tentativa com falha do arquivo | Não adianta tentar de novo, porque o problema está no arquivo. Envie outro. |
 | VIDEO_NOT_FAILED | 409 | This video has not failed, so there is nothing to try again | Nova tentativa com o vídeo fora de `failed` | Este vídeo não falhou, então não há o que tentar de novo. |
 
@@ -903,32 +904,32 @@ Ordem linear de implementação: SI-03.1 → SI-03.2 → SI-03.3 → SI-03.4 →
 
 ## Deliverables
 
-- [ ] SI-03.1 — Preparar storage, fila e configuração
-- [ ] SI-03.2 — Criar a entidade Video e a migration
-- [ ] SI-03.3 — Criar o módulo de storage
-- [ ] SI-03.4 — Criar o módulo de fila
-- [ ] SI-03.5 — Iniciar o envio do vídeo
-- [ ] SI-03.6 — Enviar, retomar e cancelar
-- [ ] SI-03.7 — Concluir o envio
-- [ ] SI-03.8 — Consultar o vídeo e recuperar tarefa perdida
-- [ ] SI-03.9 — Extrair metadados e thumbnail com FFmpeg
-- [ ] SI-03.10 — Processar o vídeo
-- [ ] SI-03.11 — Rodar o worker em container próprio
-- [ ] SI-03.12 — Expurgar envios abandonados
-- [ ] SI-03.13 — Tentar de novo sem reenviar
-- [ ] SI-03.14 — Assistir e baixar
-- [ ] SI-03.15 — Provar o fluxo completo
-- [ ] SI-03.16 — Atualizar a documentação
+- [x] SI-03.1 — Preparar storage, fila e configuração
+- [x] SI-03.2 — Criar a entidade Video e a migration
+- [x] SI-03.3 — Criar o módulo de storage
+- [x] SI-03.4 — Criar o módulo de fila
+- [x] SI-03.5 — Iniciar o envio do vídeo
+- [x] SI-03.6 — Enviar, retomar e cancelar
+- [x] SI-03.7 — Concluir o envio
+- [x] SI-03.8 — Consultar o vídeo e recuperar tarefa perdida
+- [x] SI-03.9 — Extrair metadados e thumbnail com FFmpeg
+- [x] SI-03.10 — Processar o vídeo
+- [x] SI-03.11 — Rodar o worker em container próprio
+- [x] SI-03.12 — Expurgar envios abandonados
+- [x] SI-03.13 — Tentar de novo sem reenviar
+- [x] SI-03.14 — Assistir e baixar
+- [x] SI-03.15 — Provar o fluxo completo
+- [x] SI-03.16 — Atualizar a documentação
 
 **Full test suites:**
 
-- [ ] Backend tests pass (`cd nestjs-project && docker compose exec nestjs-api npm test`)
-- [ ] E2E tests pass (`cd nestjs-project && docker compose exec nestjs-api npm run test:e2e`)
-- [ ] Type checks pass (`cd nestjs-project && docker compose exec nestjs-api npx tsc --noEmit`)
-- [ ] Lint passes (`cd nestjs-project && docker compose exec nestjs-api npm run lint`)
-- [ ] Project builds successfully (`cd nestjs-project && docker compose exec nestjs-api npm run build`)
+- [x] Backend tests pass (`cd nestjs-project && docker compose exec nestjs-api npm test`)
+- [x] E2E tests pass (`cd nestjs-project && docker compose exec nestjs-api npm run test:e2e`)
+- [x] Type checks pass (`cd nestjs-project && docker compose exec nestjs-api npx tsc --noEmit`)
+- [x] Lint passes (`cd nestjs-project && docker compose exec nestjs-api npm run lint`)
+- [x] Project builds successfully (`cd nestjs-project && docker compose exec nestjs-api npm run build`)
 
 **Provas fora da suíte:**
 
 - [ ] Um arquivo de cerca de 10GB é enviado com a API respondendo durante todo o envio e sem aumento relevante de memória
-- [ ] Um clone novo sobe e processa um vídeo seguindo só o `README.md`
+- [x] Um clone novo sobe e processa um vídeo seguindo só o `README.md`

@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 15/16 completed
+**SIs:** 16/16 completed
 
 ### SI-03.1 — Preparar storage, fila e configuração
 - **Status:** completed
@@ -71,7 +71,7 @@
 - **Observations:**
   - O link da thumbnail vale o mesmo que os de assistir e baixar (48 horas, configurável).
   - Recriar uma tarefa deixa um aviso no log, para o caso não passar despercebido. Só a fila fora do ar é tolerada; qualquer outro erro aparece.
-  - Os campos inteiros da resposta aparecem como `integer` no OpenAPI; os DTOs anteriores ainda mostram `number` (rever no SI-03.15).
+  - Os campos inteiros da resposta aparecem como `integer` no OpenAPI; os DTOs anteriores foram corrigidos no SI-03.15.
   - Conferido na aplicação em execução: com a tarefa apagada do Redis, a consulta a recria uma só vez; com o Redis desligado, a consulta responde normalmente.
 
 ### SI-03.9 — Extrair metadados e thumbnail com FFmpeg
@@ -152,6 +152,18 @@
   - No Docker Desktop para Windows, reiniciar o MinIO durante um envio pode travar a porta 9000 por `localhost` (IPv6). Por `127.0.0.1` ela continua respondendo, então `STORAGE_PUBLIC_ENDPOINT` passou a usá-lo (decisão do responsável).
 
 ### SI-03.16 — Atualizar a documentação
-- **Status:** pending
-- **Tests:** —
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 417/417 passing (unit e integração), 141/141 e2e
+- **Observations:**
+  - Um clone novo chegou a `ready` seguindo só o README. No Windows, a primeira subida demora: 5 minutos para as imagens, 6 no `npm install` e 5 até a API responder; o README avisa.
+  - O guia de testes do projeto (`.claude/skills/testing-guide-nestjs-project`) tinha textos que não valiam mais (sufixo dos testes, variáveis, bcrypt); corrigidos.
+  - A prova com um arquivo de cerca de 10 GB ainda não foi feita.
+
+### Revisão final (depois do SI-03.16)
+- **Observations:**
+  - Uma leitura interrompida pelo storage não condena mais o arquivo: o worker relê o vídeo antes de recusá-lo. Com 122 quedas simuladas, uma em cada leitura, nenhum vídeo bom foi recusado.
+  - `scripts/upload-video.mjs` reenviava tudo se fosse interrompido durante o processamento; agora mostra o resultado do vídeo já enviado.
+  - Títulos com emojis de vários caracteres davam `500`; agora `400`. Cancelar duas vezes ao mesmo tempo responde `404`, e não que o envio foi concluído.
+  - `VIDEO_PART_SIZE_BYTES` aceita até 2 GiB, o limite da coluna, e a combinação com `VIDEO_MAX_SIZE_BYTES` não pode passar de 10.000 partes, o limite do S3.
+  - O FFmpeg não recebe mais as credenciais do worker.
+  - Limites conhecidos: em um MP4 fragmentado, um erro `503` do storage no meio da leitura pode gravar uma duração menor; se juntar as partes passar de 60 s e a pessoa cancelar nesse intervalo, o arquivo pode ficar sem dono no storage.

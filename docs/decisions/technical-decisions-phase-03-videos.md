@@ -158,6 +158,8 @@ _Divergência a corrigir no fechamento da fase:_ `docs/diagrams/software-arch.me
 
 **Decision:** A (dois endereços configuráveis)
 
+**Note:** O endereço público padrão é `http://127.0.0.1:9000`, e não `localhost:9000`: no Docker Desktop para Windows, o lado IPv6 do `localhost` pode travar depois que o MinIO reinicia.
+
 ---
 
 ## TD-05: Organização de buckets e chaves
